@@ -32,6 +32,7 @@ final class ForegroundAppDetector {
     private final ForegroundEventTracker tracker = new ForegroundEventTracker();
     private long lastHomeRefresh;
     private long lastQuery;
+    private Boolean lastDecisiveHomeVisible;
 
     ForegroundAppDetector(Context context) {
         this.context = context.getApplicationContext();
@@ -52,25 +53,34 @@ final class ForegroundAppDetector {
     }
 
     boolean isHomeVisible() {
-        if (!isDeviceReady()) return false;
+        if (!isDeviceReady()) {
+            lastDecisiveHomeVisible = null;
+            return false;
+        }
         long now = System.currentTimeMillis();
         if (homePackages.isEmpty() || now - lastHomeRefresh > 30_000L) refreshHomePackages();
         // Accessibility snapshots are already collected from the window service and are the
         // authoritative source when they contain a decisive result. Do not put the potentially
         // slow UsageStats Binder query in front of this hot path.
         WindowVisibilityPolicy.Decision decision = evaluateAccessibilitySnapshot();
-        if (decision != WindowVisibilityPolicy.Decision.UNKNOWN) {
-            return decision == WindowVisibilityPolicy.Decision.HOME_VISIBLE;
+        Boolean resolved = resolveDecision(decision);
+        if (resolved != null) {
+            return resolved;
         }
 
         // UsageStats remains a bounded fallback for OEM frames where the accessibility snapshot
         // is unavailable or cannot disambiguate the active window.
         boolean usageStateAvailable = refreshActivityVisibility();
         decision = evaluateAccessibilitySnapshot();
-        if (decision != WindowVisibilityPolicy.Decision.UNKNOWN) {
-            return decision == WindowVisibilityPolicy.Decision.HOME_VISIBLE;
+        resolved = resolveDecision(decision);
+        if (resolved != null) {
+            return resolved;
         }
-        return usageStateAvailable && tracker.isAnyPackageVisible(homePackages);
+        boolean homeVisible = usageStateAvailable && tracker.isAnyPackageVisible(homePackages);
+        if (usageStateAvailable && decision != WindowVisibilityPolicy.Decision.PRESERVE_CURRENT) {
+            lastDecisiveHomeVisible = homeVisible;
+        }
+        return homeVisible;
     }
 
     /**
@@ -78,7 +88,10 @@ final class ForegroundAppDetector {
      * A null result means that the snapshot is unavailable, stale, or ambiguous.
      */
     Boolean isHomeVisibleFromAccessibility() {
-        if (!isDeviceReady()) return Boolean.FALSE;
+        if (!isDeviceReady()) {
+            lastDecisiveHomeVisible = null;
+            return Boolean.FALSE;
+        }
         AccessibilityWindowState.Snapshot windowState = AccessibilityWindowState.current();
         long snapshotAge = SystemClock.elapsedRealtime() - windowState.updatedAtElapsedRealtime;
         if (!windowState.available
@@ -91,8 +104,23 @@ final class ForegroundAppDetector {
             refreshHomePackages();
         }
         WindowVisibilityPolicy.Decision decision = evaluateAccessibilitySnapshot(windowState);
-        if (decision == WindowVisibilityPolicy.Decision.UNKNOWN) return null;
-        return decision == WindowVisibilityPolicy.Decision.HOME_VISIBLE;
+        return resolveDecision(decision);
+    }
+
+    private Boolean resolveDecision(WindowVisibilityPolicy.Decision decision) {
+        if (decision == WindowVisibilityPolicy.Decision.HOME_VISIBLE) {
+            lastDecisiveHomeVisible = Boolean.TRUE;
+            return Boolean.TRUE;
+        }
+        if (decision == WindowVisibilityPolicy.Decision.HOME_HIDDEN) {
+            lastDecisiveHomeVisible = Boolean.FALSE;
+            return Boolean.FALSE;
+        }
+        if (decision == WindowVisibilityPolicy.Decision.PRESERVE_CURRENT
+                && lastDecisiveHomeVisible != null) {
+            return lastDecisiveHomeVisible;
+        }
+        return null;
     }
 
     private WindowVisibilityPolicy.Decision evaluateAccessibilitySnapshot() {
