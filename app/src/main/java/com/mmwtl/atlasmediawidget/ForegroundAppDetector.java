@@ -32,6 +32,7 @@ final class ForegroundAppDetector {
     private final ForegroundEventTracker tracker = new ForegroundEventTracker();
     private long lastHomeRefresh;
     private long lastQuery;
+    private final WindowHideRecheck hideRecheck = new WindowHideRecheck();
     private Boolean lastDecisiveHomeVisible;
 
     ForegroundAppDetector(Context context) {
@@ -132,6 +133,27 @@ final class ForegroundAppDetector {
     private WindowVisibilityPolicy.Decision evaluateAccessibilitySnapshot(
             AccessibilityWindowState.Snapshot windowState
     ) {
+        WindowVisibilityPolicy.Decision decision = evaluateWindows(windowState, false);
+        if (decision == WindowVisibilityPolicy.Decision.HOME_HIDDEN
+                && Boolean.TRUE.equals(lastDecisiveHomeVisible)
+                && windowState.windows.stream().anyMatch(WindowVisibilityPolicy::isUnidentifiedWindow)) {
+            WindowVisibilityPolicy.Decision underlying = evaluateWindows(windowState, true);
+            if (underlying == WindowVisibilityPolicy.Decision.HOME_VISIBLE
+                    || underlying == WindowVisibilityPolicy.Decision.PRESERVE_CURRENT) {
+                if (hideRecheck.awaitFreshRead(windowState.updatedAtElapsedRealtime,
+                        SystemClock.elapsedRealtime(), windowState.requestRecheck)) {
+                    return WindowVisibilityPolicy.Decision.PRESERVE_CURRENT;
+                }
+            }
+        }
+        hideRecheck.reset();
+        return decision;
+    }
+
+    private WindowVisibilityPolicy.Decision evaluateWindows(
+            AccessibilityWindowState.Snapshot windowState,
+            boolean ignoreUnidentifiedWindow
+    ) {
         return WindowVisibilityPolicy.evaluate(
                 windowState.windows,
                 windowState.displayWidth,
@@ -142,7 +164,8 @@ final class ForegroundAppDetector {
                 windowState.eventPackage,
                 windowState.eventClass,
                 context.getPackageName(),
-                prefs.freeformHideThresholdPercent()
+                prefs.freeformHideThresholdPercent(),
+                ignoreUnidentifiedWindow
         );
     }
 
