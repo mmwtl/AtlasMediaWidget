@@ -33,6 +33,12 @@ final class SettingsBackup {
         List<Map<String, Object>> widgetProfiles = List.of();
         /** The shared widget theme, {@link CardTheme#AUTO} in files without it. */
         int widgetTheme = CardTheme.AUTO;
+        /** Whether colour theme and widget opacity sync with AtlasLauncher. */
+        boolean themeSyncLauncher = true;
+        /** Selected local colour theme, {@link AtlasTheme#ATLAS} in files without it. */
+        AtlasTheme colorTheme = AtlasTheme.ATLAS;
+        /** Whether card opacity is taken from AtlasLauncher when sync is active. */
+        boolean syncOpacity = true;
         /** Tiles of the source chooser, {@link SourceTile#DEFAULT} in files without them. */
         List<SourceTile> sourceTiles = SourceTile.DEFAULT;
         /** One-tone player icons; colour icons in files without the setting. */
@@ -352,6 +358,9 @@ final class SettingsBackup {
                 prefs.getBoolean(Prefs.KEY_CARD_OPENS_PLAYER, true), prefs.cardColors());
         data.widgetProfiles = prefs.widgetProfiles();
         data.widgetTheme = prefs.widgetTheme();
+        data.themeSyncLauncher = prefs.themeSyncLauncher();
+        data.colorTheme = prefs.colorTheme();
+        data.syncOpacity = prefs.syncOpacity();
         data.sourceTiles = prefs.sourceTiles();
         data.playerIconsMono = prefs.getBoolean(Prefs.KEY_PLAYER_ICONS_MONO, false);
         return data;
@@ -406,6 +415,9 @@ final class SettingsBackup {
             settings.put("statusBarFormat", data.statusBarFormat.preferenceValue);
             settings.put("cardOpensPlayer", data.cardOpensPlayer);
             settings.put("widgetTheme", data.widgetTheme);
+            settings.put("themeSyncLauncher", data.themeSyncLauncher);
+            settings.put("colorTheme", data.colorTheme.id);
+            settings.put("syncOpacity", data.syncOpacity);
             JSONArray tiles = new JSONArray();
             for (SourceTile tile : data.sourceTiles) tiles.put(tile.wire());
             settings.put("sourceTiles", tiles);
@@ -546,6 +558,18 @@ final class SettingsBackup {
                         requireInt(settings, "widgetTheme", "settings.widgetTheme"),
                         CardTheme.AUTO, CardTheme.NIGHT);
             }
+            if (settings.has("themeSyncLauncher")) {
+                data.themeSyncLauncher = requireBoolean(settings,
+                        "themeSyncLauncher", "settings.themeSyncLauncher");
+            }
+            if (settings.has("colorTheme")) {
+                data.colorTheme = AtlasTheme.fromId(requireString(settings,
+                        "colorTheme", "settings.colorTheme"));
+            }
+            if (settings.has("syncOpacity")) {
+                data.syncOpacity = requireBoolean(settings,
+                        "syncOpacity", "settings.syncOpacity");
+            }
             // Added within schema 17; older files keep the stock tiles.
             if (settings.has("sourceTiles")) data.sourceTiles = decodeSourceTiles(settings);
             data.playerIconsMono = settings.has("playerIconsMono") && requireBoolean(settings,
@@ -596,8 +620,8 @@ final class SettingsBackup {
             for (Iterator<String> keys = profile.keys(); keys.hasNext(); ) {
                 String key = keys.next();
                 Object value = profile.get(key);
-                if (Prefs.isProfileKey(key)
-                        && (value instanceof Integer || value instanceof Boolean)) {
+                if (Prefs.isProfileKey(key) && (value instanceof Integer
+                        || value instanceof Boolean || value instanceof String)) {
                     values.put(key, value);
                 }
             }

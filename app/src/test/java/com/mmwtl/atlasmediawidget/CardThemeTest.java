@@ -275,4 +275,47 @@ public class CardThemeTest {
     private static int surface(Bitmap card) {
         return card.getPixel(Math.max(3, card.getWidth() / 100), card.getHeight() / 2) & 0xFFFFFF;
     }
+
+    @Test public void atlasThemeStylesCardWhenUnchangedAndYieldsToManualOverrides() {
+        Context context = RuntimeEnvironment.getApplication();
+        Prefs prefs = new Prefs(context);
+        prefs.putThemeSyncLauncher(false);
+        prefs.putColorTheme(AtlasTheme.COBALT);
+        RuntimeEnvironment.setQualifiers("+night");
+
+        Context themed = CardTheme.widget(context, CardStyle.SQUARE,
+                WidgetAppearance.defaults(CardStyle.SQUARE), prefs);
+        assertEquals(AtlasTheme.COBALT.night.card, CardTheme.color(themed, R.color.card_background));
+        assertEquals(AtlasTheme.COBALT.night.accent, CardTheme.color(themed, R.color.card_progress));
+        assertEquals((AtlasTheme.COBALT.night.strokeAlpha << 24)
+                | (AtlasTheme.COBALT.night.stroke & 0xFFFFFF),
+                CardTheme.color(themed, R.color.card_outline));
+
+        prefs.putCardColors(new CardColors(CardPalette.DAY,
+                CardPalette.NIGHT.with(0x112233, CardPalette.NIGHT.text, 0xFF5500)));
+        Context overridden = CardTheme.widget(context, CardStyle.SQUARE,
+                WidgetAppearance.defaults(CardStyle.SQUARE), prefs);
+        assertEquals(0xFF112233, CardTheme.color(overridden, R.color.card_background));
+        assertEquals(0xFFFF5500, CardTheme.color(overridden, R.color.card_progress));
+    }
+
+    @Test public void launcherThemeSyncBroadcastDrivesThemeAndOpacity() {
+        Context context = RuntimeEnvironment.getApplication();
+        Prefs prefs = new Prefs(context);
+        prefs.putThemeSyncLauncher(true);
+        prefs.putSyncOpacity(true);
+        android.content.Intent intent = new android.content.Intent(LauncherThemeSync.ACTION_THEME_CHANGED)
+                .putExtra("theme_id", "glass")
+                .putExtra("theme_mode", CardTheme.DAY)
+                .putExtra("widget_opacity", 70);
+        assertTrue(LauncherThemeSync.onBroadcast(context, intent));
+        assertEquals(AtlasTheme.GLASS, LauncherThemeSync.resolveTheme(context, prefs));
+        assertEquals(CardTheme.DAY, LauncherThemeSync.resolveMode(context, prefs));
+        assertEquals(70, LauncherThemeSync.resolveOpacityPercent(context, prefs, false));
+
+        WidgetAppearance appearance = CardTheme.widgetAppearance(
+                CardTheme.forWidget(context, prefs),
+                WidgetAppearance.defaults(CardStyle.COMPACT), prefs);
+        assertEquals(Math.round(70 * 255f / 100f), appearance.backdrop.artworkAlpha);
+    }
 }

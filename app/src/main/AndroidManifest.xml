@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <queries>
+        <package android:name="com.geely.atlaslauncher" />
+        <provider android:authorities="com.geely.atlaslauncher.theme" />
         <package android:name="com.tencent.wecarflow" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -136,6 +138,14 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="com.mmwtl.atlasmediawidget.action.MEDIA_COMMAND" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".ThemeSyncReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.geely.atlaslauncher.action.THEME_CHANGED" />
             </intent-filter>
         </receiver>
 

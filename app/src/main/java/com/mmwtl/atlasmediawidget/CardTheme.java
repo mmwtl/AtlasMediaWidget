@@ -24,9 +24,21 @@ final class CardTheme {
         return theme == AUTO ? base : withNight(base, theme == NIGHT);
     }
 
+    static Context forWidget(Context base, Prefs prefs) {
+        return forWidget(base, LauncherThemeSync.resolveMode(base, prefs));
+    }
+
     /** The overlay keeps the night colours over the OEM launcher in either system mode. */
     static Context overlay(Context base, CardColors colors) {
-        return content(base, colors.night, colors.night.background);
+        return overlay(base, colors, AtlasTheme.ATLAS);
+    }
+
+    static Context overlay(Context base, Prefs prefs) {
+        return overlay(base, prefs.cardColors(), LauncherThemeSync.resolveTheme(base, prefs));
+    }
+
+    static Context overlay(Context base, CardColors colors, AtlasTheme theme) {
+        return content(base, colors.night, colors.night.effectiveBackground(theme), theme);
     }
 
     /** A context of the given mode, for previewing the widget card in either mode. */
@@ -41,17 +53,29 @@ final class CardTheme {
      */
     static Context widget(Context base, CardStyle style, WidgetAppearance appearance,
             CardColors colors) {
+        return widget(base, style, appearance, colors, AtlasTheme.ATLAS);
+    }
+
+    static Context widget(Context base, CardStyle style, WidgetAppearance appearance,
+            Prefs prefs) {
+        return widget(base, style, appearance, prefs.cardColors(),
+                LauncherThemeSync.resolveTheme(base, prefs));
+    }
+
+    static Context widget(Context base, CardStyle style, WidgetAppearance appearance,
+            CardColors colors, AtlasTheme theme) {
         CardPalette palette = colors.palette(isNight(base.getResources().getConfiguration()));
         CardBackdrop backdrop = appearance.backdrop;
         return content(base, palette, backdrop.solidFor(style) && !backdrop.themed()
-                ? backdrop.color : palette.background);
+                ? backdrop.color : palette.effectiveBackground(theme), theme);
     }
 
-    private static Context content(Context base, CardPalette palette, int surface) {
+    private static Context content(Context base, CardPalette palette, int surface, AtlasTheme theme) {
         boolean night = isDark(surface);
         Context themed = withNight(base, night);
-        CardPalette shown = palette.forContent(night);
-        return shown.isDefault() ? themed : new Palette(themed, shown);
+        CardPalette shown = palette.forContent(night, theme);
+        return theme == AtlasTheme.ATLAS && shown.isDefault()
+                ? themed : new Palette(themed, shown, theme);
     }
 
     /** The appearance an AppWidget shows in the mode of {@code base}: by day its day backdrop. */
@@ -60,10 +84,30 @@ final class CardTheme {
                 : appearance.withBackdrop(appearance.backdrop.forDay());
     }
 
+    static WidgetAppearance widgetAppearance(Context base, WidgetAppearance appearance,
+            Prefs prefs) {
+        WidgetAppearance resolved = widgetAppearance(base, appearance);
+        if (LauncherThemeSync.isSyncActive(base, prefs) && prefs.syncOpacity()) {
+            boolean night = isNight(base.getResources().getConfiguration());
+            resolved = resolved.withBackdrop(resolved.backdrop.withSyncedAlpha(
+                    LauncherThemeSync.resolveAlpha(base, prefs, night)));
+        }
+        return resolved;
+    }
+
+    static WidgetAppearance overlayAppearance(Context base, WidgetAppearance appearance,
+            Prefs prefs) {
+        if (LauncherThemeSync.isSyncActive(base, prefs) && prefs.syncOpacity()) {
+            return appearance.withBackdrop(appearance.backdrop.withSyncedAlpha(
+                    LauncherThemeSync.resolveAlpha(base, prefs, true)));
+        }
+        return appearance;
+    }
+
     /** A card_* colour of the context's mode, with the user's palette of that mode applied. */
     static int color(Context context, int id) {
         if (context instanceof Palette themed) {
-            Integer value = themed.palette.override(id);
+            Integer value = themed.palette.override(id, themed.theme);
             if (value != null) return value;
         }
         return context.getColor(id);
@@ -99,10 +143,12 @@ final class CardTheme {
     /** Carries the palette to the card views, which read their colours through color(). */
     private static final class Palette extends ContextWrapper {
         final CardPalette palette;
+        final AtlasTheme theme;
 
-        Palette(Context base, CardPalette palette) {
+        Palette(Context base, CardPalette palette, AtlasTheme theme) {
             super(base);
             this.palette = palette;
+            this.theme = theme;
         }
     }
 }

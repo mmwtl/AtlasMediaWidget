@@ -97,13 +97,17 @@ public final class AtlasMediaWidgetProvider extends AppWidgetProvider {
         for (int id : ids(context)) {
             RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.media_widget_empty);
             views.setTextViewText(R.id.widget_empty, text);
-            int theme = prefs.forWidget(id).widgetTheme();
-            if (theme != CardTheme.AUTO) {
-                // The host resolves the layout's colours in its own mode; a fixed theme sets them.
-                Context themed = CardTheme.forWidget(context, theme);
-                views.setInt(R.id.widget_empty, "setBackgroundColor",
-                        themed.getColor(R.color.widget_empty_background));
-                views.setTextColor(R.id.widget_empty, themed.getColor(R.color.card_text));
+            Prefs widgetPrefs = prefs.forWidget(id);
+            int theme = LauncherThemeSync.resolveMode(context, widgetPrefs);
+            AtlasTheme colorTheme = LauncherThemeSync.resolveTheme(context, widgetPrefs);
+            if (theme != CardTheme.AUTO || colorTheme != AtlasTheme.ATLAS) {
+                // The host resolves the layout's colours in its own mode; a fixed or themed card sets them.
+                boolean night = theme == CardTheme.AUTO
+                        ? CardTheme.isNight(context.getResources().getConfiguration())
+                        : theme == CardTheme.NIGHT;
+                AtlasTheme.Palette p = colorTheme.palette(night);
+                views.setInt(R.id.widget_empty, "setBackgroundColor", p.card);
+                views.setTextColor(R.id.widget_empty, p.text);
             }
             views.setOnClickPendingIntent(R.id.widget_empty, click(context, id, "settings", false));
             AppWidgetManager.getInstance(context.getApplicationContext()).updateAppWidget(id, views);
@@ -247,11 +251,11 @@ public final class AtlasMediaWidgetProvider extends AppWidgetProvider {
             height = Math.min(4096, Ui.dp(context, heightDp(context, options)));
             CardStyle style = CardStyle.fromPreference(prefs.getInt(Prefs.KEY_CARD_STYLE,
                     CardStyle.DEFAULT.preferenceValue));
-            Context themed = CardTheme.forWidget(context, prefs.widgetTheme());
+            Context themed = CardTheme.forWidget(context, prefs);
             WidgetAppearance appearance = CardTheme.widgetAppearance(themed,
-                    prefs.appearance(style));
-            card = new MediaCardView(CardTheme.widget(themed, style, appearance,
-                    prefs.cardColors()), width, height,
+                    prefs.appearance(style), prefs);
+            card = new MediaCardView(CardTheme.widget(themed, style, appearance, prefs),
+                    width, height,
                     width, height, style, appearance, prefs.getBoolean(Prefs.KEY_RADIO_SAVED_NAVIGATION, false),
                     false, prefs.radioFavoritesColumns(), prefs.radioFavoritesRows(), listener);
             card.setCustomActionPolicy(prefs.playerActionsCount(), prefs.playerActionRules());

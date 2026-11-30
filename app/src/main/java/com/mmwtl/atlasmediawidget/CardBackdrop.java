@@ -71,6 +71,12 @@ final class CardBackdrop {
                 dayColor, dayAlpha, artworkAlpha, contentAlpha);
     }
 
+    /** Copy with launcher-synced backdrop opacity (0..255). */
+    CardBackdrop withSyncedAlpha(int syncedAlpha) {
+        return new CardBackdrop(solid, color, syncedAlpha, opaqueControls, opaqueTopRow,
+                dayColor, syncedAlpha, syncedAlpha, contentAlpha);
+    }
+
     boolean themed() {
         return color == THEME_COLOR;
     }

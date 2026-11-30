@@ -187,7 +187,8 @@ final class MediaCardView extends FrameLayout {
 
         placeholder = new ImageView(context);
         placeholder.setImageResource(R.drawable.ic_sound_wave);
-        placeholder.setImageTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        placeholder.setImageTintList(android.content.res.ColorStateList.valueOf(
+                color(R.color.card_progress)));
         placeholder.setScaleType(ImageView.ScaleType.FIT_CENTER);
         placeholder.setAlpha(0.22f);
         placeholder.setPadding(d(7), d(7), d(7), d(7));

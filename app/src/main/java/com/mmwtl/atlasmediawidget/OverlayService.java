@@ -305,6 +305,7 @@ public final class OverlayService extends Service
         super.onCreate();
         createdAt = SystemClock.elapsedRealtime();
         prefs = new Prefs(this);
+        LauncherThemeSync.pull(this);
         windowManager = getSystemService(WindowManager.class);
         artworkLoader = new ArtworkLoader(this, this);
         radioArtworkLoader = new RadioArtworkLoader(this, this);
@@ -617,8 +618,15 @@ public final class OverlayService extends Service
                 ? reducer.visibleSnapshot(now) : null;
         boolean connected = reducer.isConnected() && (lastWidgetSnapshotAt == 0
                 || now - lastWidgetSnapshotAt <= WIDGET_SNAPSHOT_STALE_MS);
-        List<?> key = snapshot == null ? List.of("empty", connected)
+        List<?> themeKey = List.of(
+                LauncherThemeSync.resolveTheme(this, prefs).id,
+                LauncherThemeSync.resolveMode(this, prefs),
+                prefs.themeSyncLauncher(),
+                prefs.syncOpacity(),
+                LauncherThemeSync.resolveOpacityPercent(this, prefs, widgetNight));
+        List<?> key = snapshot == null ? List.of("empty", connected, themeKey)
                 : Arrays.asList(
+                themeKey,
                 snapshot.title, snapshot.artist, snapshot.album, snapshot.mediaId, snapshot.audioSource,
                 snapshot.appSource, snapshot.ownerPackage, snapshot.duration, snapshot.isPlaying(),
                 snapshot.capabilities, snapshot.backendConnected, snapshot.sources.stream()
@@ -1190,9 +1198,10 @@ public final class OverlayService extends Service
                 CardStyle.DEFAULT.preferenceValue));
         int maxWidth = Math.max(1, bounds.width() - Ui.dp(this, 32));
         int maxHeight = Math.max(1, bounds.height() - Ui.dp(this, 32));
-        MediaCardView candidate = new MediaCardView(CardTheme.overlay(this, prefs.cardColors()),
+        MediaCardView candidate = new MediaCardView(CardTheme.overlay(this, prefs),
                 prefs.cardWidthPx(), prefs.cardHeightPx(),
-                maxWidth, maxHeight, style, prefs.appearance(style),
+                maxWidth, maxHeight, style,
+                CardTheme.overlayAppearance(this, prefs.appearance(style), prefs),
                 prefs.getBoolean(Prefs.KEY_RADIO_SAVED_NAVIGATION, false),
                 prefs.getBoolean(Prefs.KEY_DRAG_HANDLE_VISIBLE, true),
                 prefs.radioFavoritesColumns(), prefs.radioFavoritesRows(), this);

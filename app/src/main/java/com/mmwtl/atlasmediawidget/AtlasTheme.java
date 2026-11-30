@@ -1,0 +1,113 @@
+package com.mmwtl.atlasmediawidget;
+
+/**
+ * Shared colour themes synchronised with AtlasLauncher (or selected locally in widget settings).
+ */
+enum AtlasTheme {
+    ATLAS("atlas", R.string.color_theme_atlas, R.string.color_theme_atlas_desc,
+            new Palette(0xFFEDEEF0, 0xFFFFFFFF, 0xFFD4D7DC, 0,
+                    0xFF202124, 0xFF5F6368, 0xFF5F7C89,
+                    0xFFD7E1E6, 0xFF38515D, 100),
+            new Palette(0xFF232528, 0xFF404347, 0xFF363B40, 0,
+                    0xFFF1F2F4, 0xFFC4C7CA, 0xFF83AFC2,
+                    0xFF34414A, 0xFFB9CCD6, 100)),
+    COBALT("cobalt", R.string.color_theme_cobalt, R.string.color_theme_cobalt_desc,
+            new Palette(0xFFEEF2F7, 0xFFFFFFFF, 0xFFCBD6E6, 140,
+                    0xFF141B26, 0xFF526075, 0xFF1D6FE2,
+                    0xFFD6E6FC, 0xFF134691, 100),
+            new Palette(0xFF12161F, 0xFF212938, 0xFF2D3A50, 110,
+                    0xFFF2F5FA, 0xFF98A6BC, 0xFF569BFF,
+                    0xFF1B3154, 0xFFA6C8FF, 100)),
+    AMBER("amber", R.string.color_theme_amber, R.string.color_theme_amber_desc,
+            new Palette(0xFFF2EEE9, 0xFFFFFFFF, 0xFFD4C9BD, 140,
+                    0xFF211C18, 0xFF665B51, 0xFFB8691E,
+                    0xFFF4DFC6, 0xFF733E0E, 100),
+            new Palette(0xFF1A1715, 0xFF2E2925, 0xFF423932, 110,
+                    0xFFF5F0EB, 0xFFB5A99E, 0xFFE39A4F,
+                    0xFF45301C, 0xFFFFC994, 100)),
+    TITANIUM("titanium", R.string.color_theme_titanium, R.string.color_theme_titanium_desc,
+            new Palette(0xFFEFEFF2, 0xFFFFFFFF, 0xFFCFCFD6, 140,
+                    0xFF18181B, 0xFF5C5C66, 0xFF222226,
+                    0xFFD9D9E0, 0xFF18181B, 100),
+            new Palette(0xFF151517, 0xFF2A2A2E, 0xFF3A3A40, 110,
+                    0xFFF5F5F7, 0xFFA1A1A8, 0xFFEBEBF0,
+                    0xFF38383E, 0xFFF5F5F7, 100)),
+    TEAL("teal", R.string.color_theme_teal, R.string.color_theme_teal_desc,
+            new Palette(0xFFEBF2F1, 0xFFFFFFFF, 0xFFC4D7D4, 140,
+                    0xFF132120, 0xFF4E6664, 0xFF14857A,
+                    0xFFCDEBE7, 0xFF0C524B, 100),
+            new Palette(0xFF121A1A, 0xFF212F2F, 0xFF2D4242, 110,
+                    0xFFEFF6F5, 0xFF9AB3B1, 0xFF3EC4B7,
+                    0xFF183B38, 0xFF7CE3D8, 100)),
+    CHAMPAGNE("champagne", R.string.color_theme_champagne, R.string.color_theme_champagne_desc,
+            new Palette(0xFFF1EFEA, 0xFFFFFFFF, 0xFFD2CCC0, 140,
+                    0xFF1F1D1A, 0xFF625D54, 0xFF96753B,
+                    0xFFECE2CE, 0xFF5B451F, 100),
+            new Palette(0xFF161617, 0xFF282724, 0xFF3D3A33, 110,
+                    0xFFF4F2EE, 0xFFAEA99F, 0xFFD8B97F,
+                    0xFF3B3325, 0xFFEAD5AA, 100)),
+    GLASS("glass", R.string.color_theme_glass, R.string.color_theme_glass_desc,
+            new Palette(0xFFF4F7FB, 0xFFFFFFFF, 0xFFFFFFFF, 195,
+                    0xFF161B22, 0xFF4B5563, 0xFF2563EB,
+                    0xFFD6E4FF, 0xFF163C99, 65),
+            new Palette(0xFF12161F, 0xFF283244, 0xFF667C99, 150,
+                    0xFFF5F7FA, 0xFFB6C0CE, 0xFF6BB5FF,
+                    0xFF1D3759, 0xFFB5D7FF, 60));
+
+    static final class Palette {
+        final int card;
+        final int raised;
+        final int stroke;
+        final int strokeAlpha;
+        final int text;
+        final int textSecondary;
+        final int accent;
+        final int softTile;
+        final int softContent;
+        final int defaultOpacity;
+
+        Palette(int card, int raised, int stroke, int strokeAlpha,
+                int text, int textSecondary, int accent,
+                int softTile, int softContent, int defaultOpacity) {
+            this.card = card;
+            this.raised = raised;
+            this.stroke = stroke;
+            this.strokeAlpha = strokeAlpha;
+            this.text = text;
+            this.textSecondary = textSecondary;
+            this.accent = accent;
+            this.softTile = softTile;
+            this.softContent = softContent;
+            this.defaultOpacity = defaultOpacity;
+        }
+    }
+
+    final String id;
+    final int titleRes;
+    final int subtitleRes;
+    final Palette day;
+    final Palette night;
+
+    AtlasTheme(String id, int titleRes, int subtitleRes, Palette day, Palette night) {
+        this.id = id;
+        this.titleRes = titleRes;
+        this.subtitleRes = subtitleRes;
+        this.day = day;
+        this.night = night;
+    }
+
+    Palette palette(boolean night) {
+        return night ? this.night : day;
+    }
+
+    static AtlasTheme fromId(String id) {
+        if (id != null) {
+            for (AtlasTheme theme : values()) {
+                if (theme.id.equals(id)) {
+                    return theme;
+                }
+            }
+        }
+        return ATLAS;
+    }
+}

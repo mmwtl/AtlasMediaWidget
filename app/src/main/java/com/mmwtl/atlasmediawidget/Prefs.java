@@ -43,6 +43,13 @@ final class Prefs {
     static final String KEY_PLAYER_ICONS_MONO = "player_icons_mono";
     /** {@link CardTheme#AUTO}, {@link CardTheme#DAY} or {@link CardTheme#NIGHT}. */
     static final String KEY_WIDGET_THEME = "widget_theme";
+    static final String KEY_THEME_SYNC_LAUNCHER = "theme_sync_launcher";
+    static final String KEY_COLOR_THEME = "color_theme";
+    static final String KEY_SYNC_OPACITY = "sync_opacity";
+    private static final String KEY_LAUNCHER_SYNC_THEME_ID = "launcher_sync_theme_id";
+    private static final String KEY_LAUNCHER_SYNC_THEME_MODE = "launcher_sync_theme_mode";
+    private static final String KEY_LAUNCHER_SYNC_WIDGET_OPACITY = "launcher_sync_widget_opacity";
+    private static final String KEY_LAUNCHER_SYNC_KNOWN = "launcher_sync_known";
     private static final String KEY_CARD_WIDTH_PREFIX = "card_width_";
     private static final String KEY_CARD_HEIGHT_PREFIX = "card_height_";
     private static final String KEY_METADATA_PROGRESS_GAP_PREFIX = "metadata_progress_gap_";
@@ -136,7 +143,8 @@ final class Prefs {
     /** Look settings a widget keeps for itself; everything else is shared by the whole app. */
     private static final Set<String> PROFILE_KEYS = Set.of(KEY_CARD_STYLE, KEY_CARD_OPENS_PLAYER,
             KEY_RADIO_FAVORITES_COLUMNS, KEY_RADIO_FAVORITES_ROWS, KEY_PLAYER_ACTIONS_COUNT,
-            KEY_WIDGET_THEME, "day" + KEY_PALETTE_BACKGROUND_SUFFIX, "day" + KEY_PALETTE_TEXT_SUFFIX,
+            KEY_WIDGET_THEME, KEY_THEME_SYNC_LAUNCHER, KEY_COLOR_THEME, KEY_SYNC_OPACITY,
+            "day" + KEY_PALETTE_BACKGROUND_SUFFIX, "day" + KEY_PALETTE_TEXT_SUFFIX,
             "day" + KEY_PALETTE_ACCENT_SUFFIX, "night" + KEY_PALETTE_BACKGROUND_SUFFIX,
             "night" + KEY_PALETTE_TEXT_SUFFIX, "night" + KEY_PALETTE_ACCENT_SUFFIX);
     /** Look settings stored per card style, as the prefix followed by the style's number. */
@@ -279,6 +287,8 @@ final class Prefs {
                 editor.putInt(prefix + entry.getKey(), number);
             } else if (entry.getValue() instanceof Boolean flag) {
                 editor.putBoolean(prefix + entry.getKey(), flag);
+            } else if (entry.getValue() instanceof String text) {
+                editor.putString(prefix + entry.getKey(), text);
             }
         }
         editor.putBoolean(prefix + PROFILE_MARKER, true);
@@ -638,6 +648,72 @@ final class Prefs {
         return value >= CardTheme.AUTO && value <= CardTheme.NIGHT ? value : CardTheme.AUTO;
     }
 
+    boolean themeSyncLauncher() {
+        return getBoolean(KEY_THEME_SYNC_LAUNCHER, true);
+    }
+
+    void putThemeSyncLauncher(boolean enabled) {
+        putBoolean(KEY_THEME_SYNC_LAUNCHER, enabled);
+    }
+
+    AtlasTheme colorTheme() {
+        return AtlasTheme.fromId(getString(KEY_COLOR_THEME, AtlasTheme.ATLAS.id));
+    }
+
+    void putColorTheme(AtlasTheme theme) {
+        putString(KEY_COLOR_THEME, (theme == null ? AtlasTheme.ATLAS : theme).id);
+    }
+
+    boolean syncOpacity() {
+        return getBoolean(KEY_SYNC_OPACITY, true);
+    }
+
+    void putSyncOpacity(boolean enabled) {
+        putBoolean(KEY_SYNC_OPACITY, enabled);
+    }
+
+    boolean saveLauncherSync(String themeId, int themeMode, int widgetOpacity) {
+        String normalizedTheme = AtlasTheme.fromId(themeId).id;
+        int normalizedMode = themeMode >= CardTheme.AUTO && themeMode <= CardTheme.NIGHT
+                ? themeMode : CardTheme.AUTO;
+        int normalizedOpacity = widgetOpacity < 0 ? -1 : Math.min(100, widgetOpacity);
+        boolean changed = !preferences.getBoolean(KEY_LAUNCHER_SYNC_KNOWN, false)
+                || !normalizedTheme.equals(preferences.getString(
+                        KEY_LAUNCHER_SYNC_THEME_ID, AtlasTheme.ATLAS.id))
+                || normalizedMode != preferences.getInt(
+                        KEY_LAUNCHER_SYNC_THEME_MODE, CardTheme.AUTO)
+                || normalizedOpacity != preferences.getInt(
+                        KEY_LAUNCHER_SYNC_WIDGET_OPACITY, -1);
+        if (changed) {
+            preferences.edit()
+                    .putBoolean(KEY_LAUNCHER_SYNC_KNOWN, true)
+                    .putString(KEY_LAUNCHER_SYNC_THEME_ID, normalizedTheme)
+                    .putInt(KEY_LAUNCHER_SYNC_THEME_MODE, normalizedMode)
+                    .putInt(KEY_LAUNCHER_SYNC_WIDGET_OPACITY, normalizedOpacity)
+                    .apply();
+        }
+        return changed;
+    }
+
+    boolean hasLauncherSync() {
+        return preferences.getBoolean(KEY_LAUNCHER_SYNC_KNOWN, false);
+    }
+
+    AtlasTheme syncedColorTheme() {
+        return AtlasTheme.fromId(preferences.getString(
+                KEY_LAUNCHER_SYNC_THEME_ID, AtlasTheme.ATLAS.id));
+    }
+
+    int syncedThemeMode() {
+        int value = preferences.getInt(KEY_LAUNCHER_SYNC_THEME_MODE, CardTheme.AUTO);
+        return value >= CardTheme.AUTO && value <= CardTheme.NIGHT ? value : CardTheme.AUTO;
+    }
+
+    int syncedWidgetOpacity() {
+        int value = preferences.getInt(KEY_LAUNCHER_SYNC_WIDGET_OPACITY, -1);
+        return value < 0 ? -1 : Math.min(100, value);
+    }
+
     CardColors cardColors() {
         return new CardColors(palette(false), palette(true));
     }
@@ -872,6 +948,9 @@ final class Prefs {
                 .putBoolean(KEY_STATUS_BAR_MEDIA, data.statusBarMedia)
                 .putBoolean(KEY_CARD_OPENS_PLAYER, data.cardOpensPlayer)
                 .putInt(KEY_WIDGET_THEME, data.widgetTheme)
+                .putBoolean(KEY_THEME_SYNC_LAUNCHER, data.themeSyncLauncher)
+                .putString(KEY_COLOR_THEME, data.colorTheme.id)
+                .putBoolean(KEY_SYNC_OPACITY, data.syncOpacity)
                 .putString(KEY_SOURCE_TILES, SourceTile.encode(data.sourceTiles))
                 .putBoolean(KEY_PLAYER_ICONS_MONO, data.playerIconsMono)
                 .putInt(KEY_STATUS_BAR_FORMAT, data.statusBarFormat.preferenceValue)

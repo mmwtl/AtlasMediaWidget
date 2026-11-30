@@ -39,6 +39,10 @@ final class CardPalette {
      * stay, and the ones left at the default take the default of that mode.
      */
     CardPalette forContent(boolean contentNight) {
+        return forContent(contentNight, AtlasTheme.ATLAS);
+    }
+
+    CardPalette forContent(boolean contentNight, AtlasTheme theme) {
         if (contentNight == night) return this;
         CardPalette from = defaults(night);
         CardPalette to = defaults(contentNight);
@@ -49,28 +53,112 @@ final class CardPalette {
     }
 
     /**
+     * Effective surface colour (RGB) used to check light/dark readability, resolving defaults
+     * against the active {@link AtlasTheme}.
+     */
+    int effectiveBackground(AtlasTheme theme) {
+        CardPalette defaults = defaults(night);
+        if (background != defaults.background || theme == AtlasTheme.ATLAS) {
+            return background;
+        }
+        return theme.palette(night).card & 0xFFFFFF;
+    }
+
+    /**
      * The ARGB colour replacing a card_* resource of this mode, or null to keep the resource.
      * Secondary tones are the chosen colour at the opacity that reproduces the default shades.
      */
     Integer override(int id) {
+        return override(id, AtlasTheme.ATLAS);
+    }
+
+    /**
+     * Applies user colour overrides first, then falls back to {@code theme} when {@code theme}
+     * is not {@link AtlasTheme#ATLAS}.
+     */
+    Integer override(int id, AtlasTheme theme) {
         CardPalette defaults = defaults(night);
-        if (background != defaults.background) {
-            if (id == R.color.card_background) return 0xFF000000 | background;
+        boolean customBackground = background != defaults.background;
+        boolean customText = text != defaults.text;
+        boolean customAccent = accent != defaults.accent;
+
+        if (customBackground) {
+            if (id == R.color.card_background || id == R.color.widget_empty_background) {
+                return 0xFF000000 | background;
+            }
             if (id == R.color.card_panel) return 0xF0000000 | background;
+        } else if (theme != AtlasTheme.ATLAS) {
+            AtlasTheme.Palette p = theme.palette(night);
+            if (id == R.color.card_background || id == R.color.widget_empty_background) {
+                return p.card;
+            }
+            if (id == R.color.card_panel) return 0xF0000000 | (p.card & 0xFFFFFF);
+            if (id == R.color.card_nested) return p.raised;
+            if (id == R.color.card_outline) {
+                int alpha = p.strokeAlpha > 0 ? p.strokeAlpha : (night ? 0x33 : 0x1F);
+                int rgb = p.strokeAlpha > 0 ? (p.stroke & 0xFFFFFF) : (night ? (p.stroke & 0xFFFFFF) : 0);
+                return (alpha << 24) | rgb;
+            }
+            if (id == R.color.card_pill) return 0xB3000000 | (p.raised & 0xFFFFFF);
+            if (id == R.color.card_pill_stroke) {
+                int alpha = p.strokeAlpha > 0 ? Math.min(255, p.strokeAlpha) : (night ? 0x33 : 0x1F);
+                return (alpha << 24) | (p.strokeAlpha > 0 || night ? (p.stroke & 0xFFFFFF) : 0);
+            }
+            if (id == R.color.card_panel_stroke) {
+                return ((night ? 0x77 : 0x33) << 24) | (night ? (p.stroke & 0xFFFFFF) : 0);
+            }
+            if (id == R.color.card_tile) {
+                return ((night ? 0xD1 : 0xFF) << 24) | (p.raised & 0xFFFFFF);
+            }
+            if (id == R.color.card_tile_stroke || id == R.color.card_divider) {
+                int alpha = p.strokeAlpha > 0 ? Math.min(255, p.strokeAlpha) : (night ? 0x55 : 0x1F);
+                return (alpha << 24) | (p.stroke & 0xFFFFFF);
+            }
+            if (id == R.color.card_option) {
+                return ((night ? 0xB3 : 0xFF) << 24) | (p.raised & 0xFFFFFF);
+            }
+            if (id == R.color.card_option_stroke) {
+                int alpha = p.strokeAlpha > 0 ? Math.min(255, p.strokeAlpha) : (night ? 0x66 : 0x1F);
+                return (alpha << 24) | (p.stroke & 0xFFFFFF);
+            }
+            if (id == R.color.card_track) {
+                return ((night ? 0x55 : 0x26) << 24) | (night ? (p.raised & 0xFFFFFF) : 0);
+            }
         }
-        if (text != defaults.text) {
+
+        if (customText) {
             if (id == R.color.card_text) return 0xFF000000 | text;
             // Night text is light on a dark surface, so its secondary tones swap their weights.
             if (id == R.color.card_text_subtitle) return (night ? 0xB3 : 0xD9) << 24 | text;
             if (id == R.color.card_text_secondary) return (night ? 0xD9 : 0xB3) << 24 | text;
             if (id == R.color.card_control_disabled) return 0x9E000000 | text;
+        } else if (theme != AtlasTheme.ATLAS) {
+            AtlasTheme.Palette p = theme.palette(night);
+            if (id == R.color.card_text) return p.text;
+            if (id == R.color.card_text_secondary || id == R.color.card_text_subtitle) {
+                return p.textSecondary;
+            }
+            if (id == R.color.card_control_disabled) {
+                return 0x9E000000 | (p.text & 0xFFFFFF);
+            }
         }
-        if (accent != defaults.accent) {
+
+        if (customAccent) {
             if (id == R.color.card_progress || id == R.color.card_control_pressed
                     || id == R.color.card_status || id == R.color.card_option_selected_stroke) {
                 return 0xFF000000 | accent;
             }
             if (id == R.color.card_option_selected) return (night ? 0x59 : 0x33) << 24 | accent;
+        } else if (theme != AtlasTheme.ATLAS) {
+            AtlasTheme.Palette p = theme.palette(night);
+            if (id == R.color.card_progress || id == R.color.card_control_pressed
+                    || id == R.color.card_status || id == R.color.card_option_selected_stroke
+                    || id == R.color.card_source_dot) {
+                return p.accent;
+            }
+            if (id == R.color.card_option_selected) {
+                return ((night ? 0x59 : 0x33) << 24) | (p.accent & 0xFFFFFF);
+            }
         }
         return null;
     }

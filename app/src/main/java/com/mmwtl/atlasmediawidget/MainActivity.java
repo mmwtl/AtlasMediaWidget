@@ -184,6 +184,16 @@ public final class MainActivity extends ScaledActivity {
     private int backdropDayColor = CardBackdrop.THEME_COLOR;
     private int backdropDayAlpha = CardBackdrop.DEFAULT_ALPHA;
     private CardColors cardColors = CardColors.DEFAULT;
+    private Switch themeSyncSwitch;
+    private Switch syncOpacitySwitch;
+    private TextView themeSyncStatusView;
+    private TextView opacitySyncedHintView;
+    private LinearLayout themeModeSection;
+    private RadioGroup widgetThemeGroup;
+    private final RadioButton[] widgetThemeButtons = new RadioButton[3];
+    private LinearLayout localColorThemeSection;
+    private final LinearLayout[] colorThemeRows = new LinearLayout[AtlasTheme.values().length];
+    private boolean refreshingTheme;
     private final View[] paletteSwatches = new View[3];
     private final Button[] paletteButtons = new Button[3];
     /**
@@ -348,6 +358,7 @@ public final class MainActivity extends ScaledActivity {
         super.onResume();
         if (isFinishing()) return;
         checkPendingImportRecovery();
+        LauncherThemeSync.pull(this);
         refresh();
         if (mediaBridgeClient != null && mediaBridgeClient.isSettingsSupported()) {
             loadMediaSettings();
@@ -564,9 +575,7 @@ public final class MainActivity extends ScaledActivity {
         overlayOnly.add(visibilityCard);
 
         page.addView(createLookCard());
-        LinearLayout themeCard = createThemeCard();
-        page.addView(themeCard);
-        widgetOnly.add(themeCard);
+        page.addView(createThemeCard());
         page.addView(createSourceTilesCard());
         page.addView(createPlayerActionsCard());
         createTypographySection(collapsibleCard(page, "Текст и отступы",
@@ -860,30 +869,172 @@ public final class MainActivity extends ScaledActivity {
     private LinearLayout createThemeCard() {
         LinearLayout card = card();
         card.addView(text("Тема", 20, Ui.PRIMARY, Typeface.BOLD));
-        RadioGroup themes = new RadioGroup(this);
-        themes.setOrientation(RadioGroup.HORIZONTAL);
+
+        themeSyncSwitch = new Switch(this);
+        themeSyncSwitch.setText(R.string.theme_sync_launcher);
+        themeSyncSwitch.setTextColor(Ui.PRIMARY);
+        themeSyncSwitch.setTextSize(15);
+        themeSyncSwitch.setOnCheckedChangeListener((button, checked) -> {
+            if (refreshingTheme) return;
+            prefs.putThemeSyncLauncher(checked);
+            if (checked) {
+                LauncherThemeSync.pull(this);
+            }
+            onThemeSelectionChanged();
+        });
+        card.addView(themeSyncSwitch, labelParams());
+
+        syncOpacitySwitch = new Switch(this);
+        syncOpacitySwitch.setText(R.string.theme_sync_opacity);
+        syncOpacitySwitch.setTextColor(Ui.PRIMARY);
+        syncOpacitySwitch.setTextSize(15);
+        syncOpacitySwitch.setOnCheckedChangeListener((button, checked) -> {
+            if (refreshingTheme) return;
+            prefs.putSyncOpacity(checked);
+            onThemeSelectionChanged();
+        });
+        card.addView(syncOpacitySwitch, labelParams());
+
+        themeSyncStatusView = text("", 13, Ui.SECONDARY, Typeface.NORMAL);
+        card.addView(themeSyncStatusView, labelParams());
+
+        localColorThemeSection = new LinearLayout(this);
+        localColorThemeSection.setOrientation(LinearLayout.VERTICAL);
+        localColorThemeSection.addView(text(getString(R.string.color_theme_title), 15,
+                Ui.SECONDARY, Typeface.BOLD), labelParams());
+        AtlasTheme[] allThemes = AtlasTheme.values();
+        for (int index = 0; index < allThemes.length; index++) {
+            AtlasTheme theme = allThemes[index];
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            int padH = Ui.dp(this, 12);
+            int padV = Ui.dp(this, 10);
+            row.setPadding(padH, padV, padH, padV);
+
+            View swatch = new View(this);
+            swatch.setTag("swatch");
+            LinearLayout.LayoutParams swatchParams = new LinearLayout.LayoutParams(
+                    Ui.dp(this, 24), Ui.dp(this, 24));
+            swatchParams.rightMargin = Ui.dp(this, 12);
+            row.addView(swatch, swatchParams);
+
+            LinearLayout labels = new LinearLayout(this);
+            labels.setOrientation(LinearLayout.VERTICAL);
+            TextView title = text(getString(theme.titleRes), 15, Ui.PRIMARY, Typeface.BOLD);
+            TextView subtitle = text(getString(theme.subtitleRes), 12, Ui.SECONDARY, Typeface.NORMAL);
+            labels.addView(title, fullWrap());
+            labels.addView(subtitle, fullWrap());
+            row.addView(labels, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            row.setOnClickListener(v -> {
+                prefs.putColorTheme(theme);
+                onThemeSelectionChanged();
+            });
+            LinearLayout.LayoutParams rowParams = fullWrap();
+            rowParams.topMargin = Ui.dp(this, 8);
+            colorThemeRows[index] = row;
+            localColorThemeSection.addView(row, rowParams);
+        }
+        card.addView(localColorThemeSection, fullWrap());
+
+        themeModeSection = new LinearLayout(this);
+        themeModeSection.setOrientation(LinearLayout.VERTICAL);
+        widgetThemeGroup = new RadioGroup(this);
+        widgetThemeGroup.setOrientation(RadioGroup.HORIZONTAL);
         RadioButton[] buttons = {styleButton("Авто"), styleButton("День"), styleButton("Ночь")};
-        for (RadioButton button : buttons) themes.addView(button);
-        themes.check(buttons[prefs.widgetTheme()].getId());
-        themes.setOnCheckedChangeListener((group, id) -> {
+        for (int index = 0; index < buttons.length; index++) {
+            widgetThemeButtons[index] = buttons[index];
+            widgetThemeGroup.addView(buttons[index]);
+        }
+        widgetThemeGroup.check(buttons[prefs.widgetTheme()].getId());
+        widgetThemeGroup.setOnCheckedChangeListener((group, id) -> {
+            if (refreshingTheme) return;
             int theme = id == buttons[CardTheme.NIGHT].getId() ? CardTheme.NIGHT
                     : id == buttons[CardTheme.DAY].getId() ? CardTheme.DAY : CardTheme.AUTO;
             prefs.putInt(Prefs.KEY_WIDGET_THEME, theme);
-            // The colours being edited and the preview follow the theme the widget now shows.
-            if (paletteModes != null) {
-                paletteModes.check(widgetNight() ? paletteNight.getId() : paletteDay.getId());
-            }
+            onThemeSelectionChanged();
         });
-        card.addView(themes, fullWrap());
-        card.addView(text("«Авто» переключает карточку вместе с дневным и ночным режимом OneOS. "
+        themeModeSection.addView(widgetThemeGroup, labelParams());
+        themeModeSection.addView(text("«Авто» переключает карточку вместе с дневным и ночным режимом OneOS. "
                         + "«День» и «Ночь» оставляют её в одной теме при любом режиме.",
                 13, Ui.SECONDARY, Typeface.NORMAL), fullWrap());
+        card.addView(themeModeSection, fullWrap());
+        widgetOnly.add(themeModeSection);
+
+        refreshThemeControls();
         return card;
+    }
+
+    private void onThemeSelectionChanged() {
+        refreshThemeControls();
+        // The colours being edited and the preview follow the theme the widget now shows.
+        if (paletteModes != null && paletteNight != null && paletteDay != null) {
+            paletteModes.check(widgetNight() ? paletteNight.getId() : paletteDay.getId());
+        }
+        updatePaletteSwatches();
+        updateBackdropControls();
+        renderPreview();
+        refreshOverlayIfRunning();
+    }
+
+    private void refreshThemeControls() {
+        if (themeSyncSwitch == null) return;
+        refreshingTheme = true;
+        boolean syncPref = prefs.themeSyncLauncher();
+        boolean launcherAvailable = LauncherThemeSync.isLauncherAvailable(this, prefs);
+        boolean syncActive = syncPref && launcherAvailable;
+        themeSyncSwitch.setChecked(syncPref);
+        syncOpacitySwitch.setChecked(prefs.syncOpacity());
+        syncOpacitySwitch.setEnabled(syncPref);
+        syncOpacitySwitch.setAlpha(syncPref ? 1f : 0.5f);
+
+        if (syncActive) {
+            AtlasTheme active = LauncherThemeSync.resolveTheme(this, prefs);
+            int mode = LauncherThemeSync.resolveMode(this, prefs);
+            String modeLabel = mode == CardTheme.DAY ? "День"
+                    : mode == CardTheme.NIGHT ? "Ночь" : "Авто";
+            int opacity = LauncherThemeSync.resolveOpacityPercent(this, prefs, widgetNight());
+            themeSyncStatusView.setVisibility(View.VISIBLE);
+            themeSyncStatusView.setText(getString(R.string.theme_sync_status,
+                    getString(active.titleRes), modeLabel, opacity));
+        } else if (syncPref) {
+            themeSyncStatusView.setVisibility(View.VISIBLE);
+            themeSyncStatusView.setText(R.string.theme_sync_missing);
+        } else {
+            themeSyncStatusView.setVisibility(View.GONE);
+        }
+
+        localColorThemeSection.setVisibility(syncActive ? View.GONE : View.VISIBLE);
+        boolean nightPreview = widgetNight();
+        AtlasTheme selected = prefs.colorTheme();
+        AtlasTheme[] allThemes = AtlasTheme.values();
+        for (int index = 0; index < allThemes.length; index++) {
+            AtlasTheme theme = allThemes[index];
+            LinearLayout row = colorThemeRows[index];
+            if (row == null) continue;
+            boolean active = theme == selected;
+            row.setBackground(Ui.background(active ? Ui.ACCENT : Ui.NESTED, 10, this));
+            View swatch = row.findViewWithTag("swatch");
+            if (swatch != null) {
+                swatch.setBackground(Ui.background(theme.palette(nightPreview).accent, 12, this));
+            }
+        }
+
+        if (themeModeSection != null) {
+            themeModeSection.setVisibility(!prefs.isWidgetMode() || syncActive
+                    ? View.GONE : View.VISIBLE);
+            if (widgetThemeGroup != null && widgetThemeButtons[0] != null) {
+                widgetThemeGroup.check(widgetThemeButtons[prefs.widgetTheme()].getId());
+            }
+        }
+        refreshingTheme = false;
     }
 
     /** Whether the edited widget shows its night theme now. */
     private boolean widgetNight() {
-        int theme = prefs.widgetTheme();
+        int theme = LauncherThemeSync.resolveMode(this, prefs);
         return theme == CardTheme.AUTO ? CardTheme.isNight(getResources().getConfiguration())
                 : theme == CardTheme.NIGHT;
     }
@@ -957,6 +1108,9 @@ public final class MainActivity extends ScaledActivity {
         lookCard.addView(coverDimPresetGroup, fullWrap());
 
         // Fades the artwork, its veil and the surface; the elements have their own slider.
+        opacitySyncedHintView = text("", 13, Ui.SECONDARY, Typeface.NORMAL);
+        opacitySyncedHintView.setVisibility(View.GONE);
+        lookCard.addView(opacitySyncedHintView, labelParams());
         artworkAlphaSection = new LinearLayout(this);
         artworkAlphaSection.setOrientation(LinearLayout.VERTICAL);
         artworkAlphaSetting = addLabeledSeek(artworkAlphaSection,
@@ -1128,12 +1282,21 @@ public final class MainActivity extends ScaledActivity {
 
     private void updatePaletteSwatches() {
         CardPalette defaults = CardPalette.defaults(editNight);
+        AtlasTheme.Palette themePalette = LauncherThemeSync.resolveTheme(this, prefs)
+                .palette(editNight);
         for (int index = 0; index < paletteSwatches.length; index++) {
+            int raw = paletteColor(index);
+            boolean isDefault = raw == channelOf(defaults, index);
+            int shown = isDefault ? themeChannelOf(themePalette, index) : raw;
             paletteSwatches[index].setBackground(
-                    Ui.background(0xFF000000 | paletteColor(index), 8, this));
+                    Ui.background(0xFF000000 | shown, 8, this));
             paletteButtons[index].setText(paletteButtons[index].getTag()
-                    + (paletteColor(index) == channelOf(defaults, index) ? "  по теме" : ""));
+                    + (isDefault ? "  по теме" : ""));
         }
+    }
+
+    private static int themeChannelOf(AtlasTheme.Palette palette, int channel) {
+        return channel == 0 ? palette.card : channel == 1 ? palette.text : palette.accent;
     }
 
     /** Whether the settings edit the day colours, which only the AppWidget shows. */
@@ -1156,7 +1319,13 @@ public final class MainActivity extends ScaledActivity {
     /** The colour shown for the edited mode, with a colour left to the theme resolved. */
     private int shownBackdropRgb() {
         int color = shownBackdropColor();
-        return color == CardBackdrop.THEME_COLOR ? paletteColor(0) : color;
+        if (color != CardBackdrop.THEME_COLOR) return color;
+        int raw = paletteColor(0);
+        CardPalette defaults = CardPalette.defaults(editNight);
+        if (raw == defaults.background) {
+            return LauncherThemeSync.resolveTheme(this, prefs).palette(editNight).card & 0xFFFFFF;
+        }
+        return raw;
     }
 
     private int shownBackdropAlpha() {
@@ -1668,6 +1837,7 @@ public final class MainActivity extends ScaledActivity {
         refreshPlayerActionsControl();
         refreshPlayerActionChoices(true);
         refreshingStyle = true;
+        refreshThemeControls();
         refreshSizeControls(currentStyle());
         refreshingStyle = false;
         requestNotificationPermissionIfNeeded();
@@ -4510,6 +4680,20 @@ public final class MainActivity extends ScaledActivity {
         if (backdropAlphaSetting.seek.getProgress() != opacityStep) {
             backdropAlphaSetting.seek.setProgress(opacityStep);
         }
+        boolean opacitySynced = LauncherThemeSync.isSyncActive(this, prefs) && prefs.syncOpacity();
+        if (opacitySyncedHintView != null) {
+            if (opacitySynced) {
+                int pct = LauncherThemeSync.resolveOpacityPercent(this, prefs, !editingDay());
+                opacitySyncedHintView.setVisibility(View.VISIBLE);
+                opacitySyncedHintView.setText(getString(R.string.opacity_synced_hint, pct));
+            } else {
+                opacitySyncedHintView.setVisibility(View.GONE);
+            }
+        }
+        artworkAlphaSetting.seek.setEnabled(!opacitySynced);
+        artworkAlphaSetting.seek.setAlpha(opacitySynced ? 0.5f : 1f);
+        backdropAlphaSetting.seek.setEnabled(!opacitySynced);
+        backdropAlphaSetting.seek.setAlpha(opacitySynced ? 0.5f : 1f);
     }
 
     /** Stored as alpha 0–255, moved in steps of 5%; a stored value changes only when moved. */
@@ -4729,7 +4913,7 @@ public final class MainActivity extends ScaledActivity {
         int configuredWidthPx = widthInput();
         int configuredHeightPx = heightInput();
         android.content.Context widgetContext = CardTheme.overlay(getApplicationContext(),
-                cardColors);
+                cardColors, LauncherThemeSync.resolveTheme(this, prefs));
         int maxWidthPx = Math.max(1, previewHost.getWidth()
                 - previewHost.getPaddingLeft() - previewHost.getPaddingRight());
         int maxContainerHeightPx = Math.max(1, Math.round(
@@ -4743,7 +4927,7 @@ public final class MainActivity extends ScaledActivity {
         MediaCardView preview = new MediaCardView(widgetContext,
                 configuredWidthPx, configuredHeightPx,
                 configuredWidthPx, configuredHeightPx, currentStyle(),
-                currentAppearance(),
+                CardTheme.overlayAppearance(this, currentAppearance(), prefs),
                 prefs.getBoolean(Prefs.KEY_RADIO_SAVED_NAVIGATION, false),
                 prefs.getBoolean(Prefs.KEY_DRAG_HANDLE_VISIBLE, true),
                 favoriteColumns == null ? prefs.radioFavoritesColumns()

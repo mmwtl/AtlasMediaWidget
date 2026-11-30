@@ -146,10 +146,11 @@ public final class WidgetControlActivity extends Activity implements MediaBridge
         int width = Math.min(4096, Ui.dp(context, AtlasMediaWidgetProvider.widthDp(context, options)));
         int height = Math.min(4096, Ui.dp(context, AtlasMediaWidgetProvider.heightDp(context, options)));
         CardStyle style = CardStyle.fromPreference(prefs.getInt(Prefs.KEY_CARD_STYLE, CardStyle.DEFAULT.preferenceValue));
-        var themed = CardTheme.forWidget(context, prefs.widgetTheme());
-        WidgetAppearance appearance = CardTheme.widgetAppearance(themed, prefs.appearance(style));
-        scrubber = new MediaCardView(CardTheme.widget(themed, style, appearance,
-                prefs.cardColors()), width, height,
+        var themed = CardTheme.forWidget(context, prefs);
+        WidgetAppearance appearance = CardTheme.widgetAppearance(themed,
+                prefs.appearance(style), prefs);
+        scrubber = new MediaCardView(CardTheme.widget(themed, style, appearance, prefs),
+                width, height,
                 width, height, style, appearance,
                 prefs.getBoolean(Prefs.KEY_RADIO_SAVED_NAVIGATION, false),
                 false, prefs.radioFavoritesColumns(), prefs.radioFavoritesRows(), scrubberListener);

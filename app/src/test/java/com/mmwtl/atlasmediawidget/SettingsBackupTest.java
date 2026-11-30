@@ -638,4 +638,26 @@ public final class SettingsBackupTest {
         assertEquals(StatusBarScene.Format.DEFAULT,
                 SettingsBackup.decode(root.toString()).statusBarFormat);
     }
+
+    @Test public void colorThemeAndLauncherSyncRoundTripAndDefault() throws Exception {
+        SettingsBackup.Data base = data(17, CardStyle.COMPACT, null, null);
+        base.themeSyncLauncher = false;
+        base.colorTheme = AtlasTheme.TEAL;
+        base.syncOpacity = false;
+
+        String json = SettingsBackup.encode(base, "test");
+        SettingsBackup.Data restored = SettingsBackup.decode(json);
+        assertFalse(restored.themeSyncLauncher);
+        assertEquals(AtlasTheme.TEAL, restored.colorTheme);
+        assertFalse(restored.syncOpacity);
+
+        JSONObject root = new JSONObject(json);
+        root.getJSONObject("settings").remove("themeSyncLauncher");
+        root.getJSONObject("settings").remove("colorTheme");
+        root.getJSONObject("settings").remove("syncOpacity");
+        SettingsBackup.Data legacy = SettingsBackup.decode(root.toString());
+        assertTrue(legacy.themeSyncLauncher);
+        assertEquals(AtlasTheme.ATLAS, legacy.colorTheme);
+        assertTrue(legacy.syncOpacity);
+    }
 }
