@@ -317,5 +317,19 @@ public class CardThemeTest {
                 CardTheme.forWidget(context, prefs),
                 WidgetAppearance.defaults(CardStyle.COMPACT), prefs);
         assertEquals(Math.round(70 * 255f / 100f), appearance.backdrop.artworkAlpha);
+
+        android.content.Intent split = new android.content.Intent(LauncherThemeSync.ACTION_THEME_CHANGED)
+                .putExtra("theme_id", "cobalt")
+                .putExtra("theme_id_day", "titanium")
+                .putExtra("theme_id_night", "amber")
+                .putExtra("theme_mode", CardTheme.AUTO)
+                .putExtra("widget_opacity", 80)
+                .putExtra("widget_opacity_day", 95)
+                .putExtra("widget_opacity_night", 65);
+        assertTrue(LauncherThemeSync.onBroadcast(context, split));
+        assertEquals(AtlasTheme.TITANIUM, LauncherThemeSync.resolveTheme(context, prefs, false));
+        assertEquals(AtlasTheme.AMBER, LauncherThemeSync.resolveTheme(context, prefs, true));
+        assertEquals(95, LauncherThemeSync.resolveOpacityPercent(context, prefs, false));
+        assertEquals(65, LauncherThemeSync.resolveOpacityPercent(context, prefs, true));
     }
 }

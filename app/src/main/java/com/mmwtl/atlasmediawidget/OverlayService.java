@@ -619,11 +619,13 @@ public final class OverlayService extends Service
         boolean connected = reducer.isConnected() && (lastWidgetSnapshotAt == 0
                 || now - lastWidgetSnapshotAt <= WIDGET_SNAPSHOT_STALE_MS);
         List<?> themeKey = List.of(
-                LauncherThemeSync.resolveTheme(this, prefs).id,
+                LauncherThemeSync.resolveTheme(this, prefs, false).id,
+                LauncherThemeSync.resolveTheme(this, prefs, true).id,
                 LauncherThemeSync.resolveMode(this, prefs),
                 prefs.themeSyncLauncher(),
                 prefs.syncOpacity(),
-                LauncherThemeSync.resolveOpacityPercent(this, prefs, widgetNight));
+                LauncherThemeSync.resolveOpacityPercent(this, prefs, false),
+                LauncherThemeSync.resolveOpacityPercent(this, prefs, true));
         List<?> key = snapshot == null ? List.of("empty", connected, themeKey)
                 : Arrays.asList(
                 themeKey,

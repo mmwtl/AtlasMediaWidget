@@ -186,6 +186,11 @@ public final class MainActivity extends ScaledActivity {
     private CardColors cardColors = CardColors.DEFAULT;
     private Switch themeSyncSwitch;
     private Switch syncOpacitySwitch;
+    private Switch colorThemeSeparateSwitch;
+    private RadioGroup colorThemeModeGroup;
+    private RadioButton colorThemeDayButton;
+    private RadioButton colorThemeNightButton;
+    private boolean editThemeNight = true;
     private TextView themeSyncStatusView;
     private TextView opacitySyncedHintView;
     private LinearLayout themeModeSection;
@@ -902,6 +907,39 @@ public final class MainActivity extends ScaledActivity {
         localColorThemeSection.setOrientation(LinearLayout.VERTICAL);
         localColorThemeSection.addView(text(getString(R.string.color_theme_title), 15,
                 Ui.SECONDARY, Typeface.BOLD), labelParams());
+        editThemeNight = widgetNight();
+        colorThemeSeparateSwitch = new Switch(this);
+        colorThemeSeparateSwitch.setText(R.string.theme_separate_day_night);
+        colorThemeSeparateSwitch.setTextColor(Ui.PRIMARY);
+        colorThemeSeparateSwitch.setTextSize(15);
+        colorThemeSeparateSwitch.setOnCheckedChangeListener((button, checked) -> {
+            if (refreshingTheme) return;
+            prefs.putColorThemeSeparateDayNight(checked, editThemeNight);
+            onThemeSelectionChanged();
+        });
+        localColorThemeSection.addView(colorThemeSeparateSwitch, labelParams());
+
+        colorThemeModeGroup = new RadioGroup(this);
+        colorThemeModeGroup.setOrientation(RadioGroup.HORIZONTAL);
+        colorThemeDayButton = styleButton("День");
+        colorThemeNightButton = styleButton("Ночь");
+        colorThemeModeGroup.addView(colorThemeDayButton);
+        colorThemeModeGroup.addView(colorThemeNightButton);
+        colorThemeModeGroup.setOnCheckedChangeListener((group, id) -> {
+            if (refreshingTheme) return;
+            editThemeNight = id == colorThemeNightButton.getId();
+            if (paletteModes != null && paletteNight != null && paletteDay != null) {
+                paletteModes.check(editThemeNight ? paletteNight.getId() : paletteDay.getId());
+            } else {
+                editNight = editThemeNight || !prefs.isWidgetMode();
+                updatePaletteSwatches();
+                updateBackdropControls();
+                renderPreview();
+            }
+            refreshThemeControls();
+        });
+        localColorThemeSection.addView(colorThemeModeGroup, labelParams());
+
         AtlasTheme[] allThemes = AtlasTheme.values();
         for (int index = 0; index < allThemes.length; index++) {
             AtlasTheme theme = allThemes[index];
@@ -929,7 +967,11 @@ public final class MainActivity extends ScaledActivity {
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             row.setOnClickListener(v -> {
-                prefs.putColorTheme(theme);
+                if (prefs.colorThemeSeparateDayNight()) {
+                    prefs.putColorTheme(theme, editThemeNight);
+                } else {
+                    prefs.putColorTheme(theme);
+                }
                 onThemeSelectionChanged();
             });
             LinearLayout.LayoutParams rowParams = fullWrap();
@@ -991,14 +1033,22 @@ public final class MainActivity extends ScaledActivity {
         syncOpacitySwitch.setAlpha(syncPref ? 1f : 0.5f);
 
         if (syncActive) {
-            AtlasTheme active = LauncherThemeSync.resolveTheme(this, prefs);
+            AtlasTheme dayTheme = LauncherThemeSync.resolveTheme(this, prefs, false);
+            AtlasTheme nightTheme = LauncherThemeSync.resolveTheme(this, prefs, true);
             int mode = LauncherThemeSync.resolveMode(this, prefs);
             String modeLabel = mode == CardTheme.DAY ? "День"
                     : mode == CardTheme.NIGHT ? "Ночь" : "Авто";
-            int opacity = LauncherThemeSync.resolveOpacityPercent(this, prefs, widgetNight());
+            int dayOpacity = LauncherThemeSync.resolveOpacityPercent(this, prefs, false);
+            int nightOpacity = LauncherThemeSync.resolveOpacityPercent(this, prefs, true);
             themeSyncStatusView.setVisibility(View.VISIBLE);
-            themeSyncStatusView.setText(getString(R.string.theme_sync_status,
-                    getString(active.titleRes), modeLabel, opacity));
+            if (dayTheme != nightTheme || dayOpacity != nightOpacity) {
+                themeSyncStatusView.setText(getString(R.string.theme_sync_status_split,
+                        getString(dayTheme.titleRes), dayOpacity,
+                        getString(nightTheme.titleRes), nightOpacity, modeLabel));
+            } else {
+                themeSyncStatusView.setText(getString(R.string.theme_sync_status,
+                        getString(nightTheme.titleRes), modeLabel, nightOpacity));
+            }
         } else if (syncPref) {
             themeSyncStatusView.setVisibility(View.VISIBLE);
             themeSyncStatusView.setText(R.string.theme_sync_missing);
@@ -1007,8 +1057,17 @@ public final class MainActivity extends ScaledActivity {
         }
 
         localColorThemeSection.setVisibility(syncActive ? View.GONE : View.VISIBLE);
-        boolean nightPreview = widgetNight();
-        AtlasTheme selected = prefs.colorTheme();
+        boolean separate = prefs.colorThemeSeparateDayNight();
+        if (colorThemeSeparateSwitch != null) {
+            colorThemeSeparateSwitch.setChecked(separate);
+        }
+        if (colorThemeModeGroup != null) {
+            colorThemeModeGroup.setVisibility(separate ? View.VISIBLE : View.GONE);
+            colorThemeModeGroup.check(editThemeNight
+                    ? colorThemeNightButton.getId() : colorThemeDayButton.getId());
+        }
+        boolean nightPreview = separate ? editThemeNight : widgetNight();
+        AtlasTheme selected = prefs.colorTheme(nightPreview);
         AtlasTheme[] allThemes = AtlasTheme.values();
         for (int index = 0; index < allThemes.length; index++) {
             AtlasTheme theme = allThemes[index];
@@ -1282,7 +1341,7 @@ public final class MainActivity extends ScaledActivity {
 
     private void updatePaletteSwatches() {
         CardPalette defaults = CardPalette.defaults(editNight);
-        AtlasTheme.Palette themePalette = LauncherThemeSync.resolveTheme(this, prefs)
+        AtlasTheme.Palette themePalette = LauncherThemeSync.resolveTheme(this, prefs, editNight)
                 .palette(editNight);
         for (int index = 0; index < paletteSwatches.length; index++) {
             int raw = paletteColor(index);
@@ -1323,7 +1382,8 @@ public final class MainActivity extends ScaledActivity {
         int raw = paletteColor(0);
         CardPalette defaults = CardPalette.defaults(editNight);
         if (raw == defaults.background) {
-            return LauncherThemeSync.resolveTheme(this, prefs).palette(editNight).card & 0xFFFFFF;
+            return LauncherThemeSync.resolveTheme(this, prefs, editNight)
+                    .palette(editNight).card & 0xFFFFFF;
         }
         return raw;
     }
@@ -4913,7 +4973,7 @@ public final class MainActivity extends ScaledActivity {
         int configuredWidthPx = widthInput();
         int configuredHeightPx = heightInput();
         android.content.Context widgetContext = CardTheme.overlay(getApplicationContext(),
-                cardColors, LauncherThemeSync.resolveTheme(this, prefs));
+                cardColors, LauncherThemeSync.resolveTheme(this, prefs, true));
         int maxWidthPx = Math.max(1, previewHost.getWidth()
                 - previewHost.getPaddingLeft() - previewHost.getPaddingRight());
         int maxContainerHeightPx = Math.max(1, Math.round(

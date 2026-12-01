@@ -37,6 +37,10 @@ final class SettingsBackup {
         boolean themeSyncLauncher = true;
         /** Selected local colour theme, {@link AtlasTheme#ATLAS} in files without it. */
         AtlasTheme colorTheme = AtlasTheme.ATLAS;
+        /** Whether day and night use separate local colour themes. */
+        boolean colorThemeSeparate;
+        AtlasTheme colorThemeDay = AtlasTheme.ATLAS;
+        AtlasTheme colorThemeNight = AtlasTheme.ATLAS;
         /** Whether card opacity is taken from AtlasLauncher when sync is active. */
         boolean syncOpacity = true;
         /** Tiles of the source chooser, {@link SourceTile#DEFAULT} in files without them. */
@@ -360,6 +364,9 @@ final class SettingsBackup {
         data.widgetTheme = prefs.widgetTheme();
         data.themeSyncLauncher = prefs.themeSyncLauncher();
         data.colorTheme = prefs.colorTheme();
+        data.colorThemeSeparate = prefs.colorThemeSeparateDayNight();
+        data.colorThemeDay = prefs.colorTheme(false);
+        data.colorThemeNight = prefs.colorTheme(true);
         data.syncOpacity = prefs.syncOpacity();
         data.sourceTiles = prefs.sourceTiles();
         data.playerIconsMono = prefs.getBoolean(Prefs.KEY_PLAYER_ICONS_MONO, false);
@@ -417,6 +424,9 @@ final class SettingsBackup {
             settings.put("widgetTheme", data.widgetTheme);
             settings.put("themeSyncLauncher", data.themeSyncLauncher);
             settings.put("colorTheme", data.colorTheme.id);
+            settings.put("colorThemeSeparate", data.colorThemeSeparate);
+            settings.put("colorThemeDay", data.colorThemeDay.id);
+            settings.put("colorThemeNight", data.colorThemeNight.id);
             settings.put("syncOpacity", data.syncOpacity);
             JSONArray tiles = new JSONArray();
             for (SourceTile tile : data.sourceTiles) tiles.put(tile.wire());
@@ -566,6 +576,18 @@ final class SettingsBackup {
                 data.colorTheme = AtlasTheme.fromId(requireString(settings,
                         "colorTheme", "settings.colorTheme"));
             }
+            if (settings.has("colorThemeSeparate")) {
+                data.colorThemeSeparate = requireBoolean(settings,
+                        "colorThemeSeparate", "settings.colorThemeSeparate");
+            }
+            data.colorThemeDay = settings.has("colorThemeDay")
+                    ? AtlasTheme.fromId(requireString(settings,
+                            "colorThemeDay", "settings.colorThemeDay"))
+                    : data.colorTheme;
+            data.colorThemeNight = settings.has("colorThemeNight")
+                    ? AtlasTheme.fromId(requireString(settings,
+                            "colorThemeNight", "settings.colorThemeNight"))
+                    : data.colorTheme;
             if (settings.has("syncOpacity")) {
                 data.syncOpacity = requireBoolean(settings,
                         "syncOpacity", "settings.syncOpacity");

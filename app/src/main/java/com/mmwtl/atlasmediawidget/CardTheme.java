@@ -34,7 +34,8 @@ final class CardTheme {
     }
 
     static Context overlay(Context base, Prefs prefs) {
-        return overlay(base, prefs.cardColors(), LauncherThemeSync.resolveTheme(base, prefs));
+        return overlay(base, prefs.cardColors(),
+                LauncherThemeSync.resolveTheme(base, prefs, true));
     }
 
     static Context overlay(Context base, CardColors colors, AtlasTheme theme) {
@@ -58,8 +59,9 @@ final class CardTheme {
 
     static Context widget(Context base, CardStyle style, WidgetAppearance appearance,
             Prefs prefs) {
+        boolean night = isNight(base.getResources().getConfiguration());
         return widget(base, style, appearance, prefs.cardColors(),
-                LauncherThemeSync.resolveTheme(base, prefs));
+                LauncherThemeSync.resolveTheme(base, prefs, night));
     }
 
     static Context widget(Context base, CardStyle style, WidgetAppearance appearance,

@@ -99,12 +99,12 @@ public final class AtlasMediaWidgetProvider extends AppWidgetProvider {
             views.setTextViewText(R.id.widget_empty, text);
             Prefs widgetPrefs = prefs.forWidget(id);
             int theme = LauncherThemeSync.resolveMode(context, widgetPrefs);
-            AtlasTheme colorTheme = LauncherThemeSync.resolveTheme(context, widgetPrefs);
+            boolean night = theme == CardTheme.AUTO
+                    ? CardTheme.isNight(context.getResources().getConfiguration())
+                    : theme == CardTheme.NIGHT;
+            AtlasTheme colorTheme = LauncherThemeSync.resolveTheme(context, widgetPrefs, night);
             if (theme != CardTheme.AUTO || colorTheme != AtlasTheme.ATLAS) {
                 // The host resolves the layout's colours in its own mode; a fixed or themed card sets them.
-                boolean night = theme == CardTheme.AUTO
-                        ? CardTheme.isNight(context.getResources().getConfiguration())
-                        : theme == CardTheme.NIGHT;
                 AtlasTheme.Palette p = colorTheme.palette(night);
                 views.setInt(R.id.widget_empty, "setBackgroundColor", p.card);
                 views.setTextColor(R.id.widget_empty, p.text);
