@@ -103,9 +103,10 @@ public final class AtlasMediaWidgetProvider extends AppWidgetProvider {
                     ? CardTheme.isNight(context.getResources().getConfiguration())
                     : theme == CardTheme.NIGHT;
             AtlasTheme colorTheme = LauncherThemeSync.resolveTheme(context, widgetPrefs, night);
-            if (theme != CardTheme.AUTO || colorTheme != AtlasTheme.ATLAS) {
+            AtlasTheme.Palette syncedPalette = LauncherThemeSync.syncedPaletteOrNull(context, widgetPrefs, night);
+            if (theme != CardTheme.AUTO || colorTheme != AtlasTheme.ATLAS || syncedPalette != null) {
                 // The host resolves the layout's colours in its own mode; a fixed or themed card sets them.
-                AtlasTheme.Palette p = colorTheme.palette(night);
+                AtlasTheme.Palette p = syncedPalette != null ? syncedPalette : colorTheme.palette(night);
                 views.setInt(R.id.widget_empty, "setBackgroundColor", p.card);
                 views.setTextColor(R.id.widget_empty, p.text);
             }

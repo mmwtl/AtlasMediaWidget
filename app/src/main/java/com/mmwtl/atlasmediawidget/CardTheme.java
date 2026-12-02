@@ -35,11 +35,18 @@ final class CardTheme {
 
     static Context overlay(Context base, Prefs prefs) {
         return overlay(base, prefs.cardColors(),
-                LauncherThemeSync.resolveTheme(base, prefs, true));
+                LauncherThemeSync.resolveTheme(base, prefs, true),
+                LauncherThemeSync.syncedPaletteOrNull(base, prefs, true));
     }
 
     static Context overlay(Context base, CardColors colors, AtlasTheme theme) {
-        return content(base, colors.night, colors.night.effectiveBackground(theme), theme);
+        return overlay(base, colors, theme, null);
+    }
+
+    static Context overlay(Context base, CardColors colors, AtlasTheme theme,
+            AtlasTheme.Palette syncedPalette) {
+        return content(base, colors.night,
+                colors.night.effectiveBackground(theme, syncedPalette), theme, syncedPalette);
     }
 
     /** A context of the given mode, for previewing the widget card in either mode. */
@@ -54,30 +61,38 @@ final class CardTheme {
      */
     static Context widget(Context base, CardStyle style, WidgetAppearance appearance,
             CardColors colors) {
-        return widget(base, style, appearance, colors, AtlasTheme.ATLAS);
+        return widget(base, style, appearance, colors, AtlasTheme.ATLAS, null);
     }
 
     static Context widget(Context base, CardStyle style, WidgetAppearance appearance,
             Prefs prefs) {
         boolean night = isNight(base.getResources().getConfiguration());
         return widget(base, style, appearance, prefs.cardColors(),
-                LauncherThemeSync.resolveTheme(base, prefs, night));
+                LauncherThemeSync.resolveTheme(base, prefs, night),
+                LauncherThemeSync.syncedPaletteOrNull(base, prefs, night));
     }
 
     static Context widget(Context base, CardStyle style, WidgetAppearance appearance,
             CardColors colors, AtlasTheme theme) {
+        return widget(base, style, appearance, colors, theme, null);
+    }
+
+    static Context widget(Context base, CardStyle style, WidgetAppearance appearance,
+            CardColors colors, AtlasTheme theme, AtlasTheme.Palette syncedPalette) {
         CardPalette palette = colors.palette(isNight(base.getResources().getConfiguration()));
         CardBackdrop backdrop = appearance.backdrop;
         return content(base, palette, backdrop.solidFor(style) && !backdrop.themed()
-                ? backdrop.color : palette.effectiveBackground(theme), theme);
+                ? backdrop.color : palette.effectiveBackground(theme, syncedPalette),
+                theme, syncedPalette);
     }
 
-    private static Context content(Context base, CardPalette palette, int surface, AtlasTheme theme) {
+    private static Context content(Context base, CardPalette palette, int surface,
+            AtlasTheme theme, AtlasTheme.Palette syncedPalette) {
         boolean night = isDark(surface);
         Context themed = withNight(base, night);
         CardPalette shown = palette.forContent(night, theme);
-        return theme == AtlasTheme.ATLAS && shown.isDefault()
-                ? themed : new Palette(themed, shown, theme);
+        return syncedPalette == null && theme == AtlasTheme.ATLAS && shown.isDefault()
+                ? themed : new Palette(themed, shown, theme, syncedPalette);
     }
 
     /** The appearance an AppWidget shows in the mode of {@code base}: by day its day backdrop. */
@@ -109,7 +124,7 @@ final class CardTheme {
     /** A card_* colour of the context's mode, with the user's palette of that mode applied. */
     static int color(Context context, int id) {
         if (context instanceof Palette themed) {
-            Integer value = themed.palette.override(id, themed.theme);
+            Integer value = themed.palette.override(id, themed.theme, themed.syncedPalette);
             if (value != null) return value;
         }
         return context.getColor(id);
@@ -146,11 +161,13 @@ final class CardTheme {
     private static final class Palette extends ContextWrapper {
         final CardPalette palette;
         final AtlasTheme theme;
+        final AtlasTheme.Palette syncedPalette;
 
-        Palette(Context base, CardPalette palette, AtlasTheme theme) {
+        Palette(Context base, CardPalette palette, AtlasTheme theme, AtlasTheme.Palette syncedPalette) {
             super(base);
             this.palette = palette;
             this.theme = theme;
+            this.syncedPalette = syncedPalette;
         }
     }
 }

@@ -332,4 +332,38 @@ public class CardThemeTest {
         assertEquals(95, LauncherThemeSync.resolveOpacityPercent(context, prefs, false));
         assertEquals(65, LauncherThemeSync.resolveOpacityPercent(context, prefs, true));
     }
+
+    @Test public void launcherThemeSyncV3AppliesResolvedPaletteForUnknownTheme() {
+        Context context = RuntimeEnvironment.getApplication();
+        Prefs prefs = new Prefs(context);
+        prefs.putThemeSyncLauncher(true);
+        prefs.putSyncOpacity(true);
+        android.content.Intent v3 = new android.content.Intent(LauncherThemeSync.ACTION_THEME_CHANGED)
+                .putExtra("version", 3)
+                .putExtra("theme_id", "future_custom")
+                .putExtra("theme_id_day", "future_custom")
+                .putExtra("theme_id_night", "future_custom")
+                .putExtra("theme_mode", CardTheme.AUTO)
+                .putExtra("widget_opacity", -1)
+                .putExtra("widget_opacity_day", -1)
+                .putExtra("widget_opacity_night", -1)
+                .putExtra("is_night", true)
+                .putExtra("effective_opacity", 73)
+                .putExtra("color_surface", 0xFF102030)
+                .putExtra("color_surface_raised", 0xFF203040)
+                .putExtra("color_stroke", 0x90AABBCC)
+                .putExtra("color_text_primary", 0xFFF0F4F8)
+                .putExtra("color_text_secondary", 0xFFA0B0C0)
+                .putExtra("color_accent", 0xFF3399FF)
+                .putExtra("color_media_accent", 0xFF55BBFF)
+                .putExtra("color_soft_tile", 0xFF1A334D)
+                .putExtra("color_soft_content", 0xFF99CCFF);
+        assertTrue(LauncherThemeSync.onBroadcast(context, v3));
+        assertEquals(73, LauncherThemeSync.resolveOpacityPercent(context, prefs, true));
+
+        Context overlay = CardTheme.overlay(context, prefs);
+        assertEquals(0xFF102030, CardTheme.color(overlay, R.color.card_background));
+        assertEquals(0xFFF0F4F8, CardTheme.color(overlay, R.color.card_text));
+        assertEquals(0xFF55BBFF, CardTheme.color(overlay, R.color.card_progress));
+    }
 }

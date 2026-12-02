@@ -1392,8 +1392,7 @@ public final class MainActivity extends ScaledActivity {
 
     private void updatePaletteSwatches() {
         CardPalette defaults = CardPalette.defaults(editNight);
-        AtlasTheme.Palette themePalette = LauncherThemeSync.resolveTheme(this, prefs, editNight)
-                .palette(editNight);
+        AtlasTheme.Palette themePalette = LauncherThemeSync.resolvePalette(this, prefs, editNight);
         for (int index = 0; index < paletteSwatches.length; index++) {
             int raw = paletteColor(index);
             boolean isDefault = raw == channelOf(defaults, index);
@@ -1433,8 +1432,7 @@ public final class MainActivity extends ScaledActivity {
         int raw = paletteColor(0);
         CardPalette defaults = CardPalette.defaults(editNight);
         if (raw == defaults.background) {
-            return LauncherThemeSync.resolveTheme(this, prefs, editNight)
-                    .palette(editNight).card & 0xFFFFFF;
+            return LauncherThemeSync.resolvePalette(this, prefs, editNight).card & 0xFFFFFF;
         }
         return raw;
     }

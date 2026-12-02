@@ -57,8 +57,18 @@ final class CardPalette {
      * against the active {@link AtlasTheme}.
      */
     int effectiveBackground(AtlasTheme theme) {
+        return effectiveBackground(theme, null);
+    }
+
+    int effectiveBackground(AtlasTheme theme, AtlasTheme.Palette syncedPalette) {
         CardPalette defaults = defaults(night);
-        if (background != defaults.background || theme == AtlasTheme.ATLAS) {
+        if (background != defaults.background) {
+            return background;
+        }
+        if (syncedPalette != null) {
+            return syncedPalette.card & 0xFFFFFF;
+        }
+        if (theme == AtlasTheme.ATLAS) {
             return background;
         }
         return theme.palette(night).card & 0xFFFFFF;
@@ -69,7 +79,7 @@ final class CardPalette {
      * Secondary tones are the chosen colour at the opacity that reproduces the default shades.
      */
     Integer override(int id) {
-        return override(id, AtlasTheme.ATLAS);
+        return override(id, AtlasTheme.ATLAS, null);
     }
 
     /**
@@ -77,18 +87,23 @@ final class CardPalette {
      * is not {@link AtlasTheme#ATLAS}.
      */
     Integer override(int id, AtlasTheme theme) {
+        return override(id, theme, null);
+    }
+
+    Integer override(int id, AtlasTheme theme, AtlasTheme.Palette syncedPalette) {
         CardPalette defaults = defaults(night);
         boolean customBackground = background != defaults.background;
         boolean customText = text != defaults.text;
         boolean customAccent = accent != defaults.accent;
+        AtlasTheme.Palette p = syncedPalette != null ? syncedPalette
+                : (theme != AtlasTheme.ATLAS ? theme.palette(night) : null);
 
         if (customBackground) {
             if (id == R.color.card_background || id == R.color.widget_empty_background) {
                 return 0xFF000000 | background;
             }
             if (id == R.color.card_panel) return 0xF0000000 | background;
-        } else if (theme != AtlasTheme.ATLAS) {
-            AtlasTheme.Palette p = theme.palette(night);
+        } else if (p != null) {
             if (id == R.color.card_background || id == R.color.widget_empty_background) {
                 return p.card;
             }
@@ -132,8 +147,7 @@ final class CardPalette {
             if (id == R.color.card_text_subtitle) return (night ? 0xB3 : 0xD9) << 24 | text;
             if (id == R.color.card_text_secondary) return (night ? 0xD9 : 0xB3) << 24 | text;
             if (id == R.color.card_control_disabled) return 0x9E000000 | text;
-        } else if (theme != AtlasTheme.ATLAS) {
-            AtlasTheme.Palette p = theme.palette(night);
+        } else if (p != null) {
             if (id == R.color.card_text) return p.text;
             if (id == R.color.card_text_secondary || id == R.color.card_text_subtitle) {
                 return p.textSecondary;
@@ -149,8 +163,7 @@ final class CardPalette {
                 return 0xFF000000 | accent;
             }
             if (id == R.color.card_option_selected) return (night ? 0x59 : 0x33) << 24 | accent;
-        } else if (theme != AtlasTheme.ATLAS) {
-            AtlasTheme.Palette p = theme.palette(night);
+        } else if (p != null) {
             if (id == R.color.card_progress || id == R.color.card_control_pressed
                     || id == R.color.card_status || id == R.color.card_option_selected_stroke
                     || id == R.color.card_source_dot) {
