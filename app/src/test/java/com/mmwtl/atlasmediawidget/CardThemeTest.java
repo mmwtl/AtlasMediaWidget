@@ -304,11 +304,24 @@ public class CardThemeTest {
         Prefs prefs = new Prefs(context);
         prefs.putThemeSyncLauncher(true);
         prefs.putSyncOpacity(true);
-        android.content.Intent intent = new android.content.Intent(LauncherThemeSync.ACTION_THEME_CHANGED)
-                .putExtra("theme_id", "glass")
-                .putExtra("theme_mode", CardTheme.DAY)
-                .putExtra("widget_opacity", 70);
-        assertTrue(LauncherThemeSync.onBroadcast(context, intent));
+        FakeThemeProvider provider = new FakeThemeProvider();
+        provider.setRow("current", new Object[]{
+                3, "glass", "glass", "glass", CardTheme.DAY, 70, 70, 70, 70,
+                AtlasTheme.GLASS.day.card, AtlasTheme.GLASS.day.raised, 0xC3FFFFFF,
+                AtlasTheme.GLASS.day.text, AtlasTheme.GLASS.day.textSecondary,
+                AtlasTheme.GLASS.day.accent, AtlasTheme.GLASS.day.accent,
+                AtlasTheme.GLASS.day.softTile, AtlasTheme.GLASS.day.softContent
+        });
+        provider.setRow("day", provider.row("current"));
+        provider.setRow("night", provider.row("current"));
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(
+                LauncherThemeSync.AUTHORITY, provider);
+
+        android.content.Intent spoofed = new android.content.Intent(LauncherThemeSync.ACTION_THEME_CHANGED)
+                .putExtra("version", 3)
+                .putExtra("theme_id", "crimson")
+                .putExtra("widget_opacity", 10);
+        assertTrue(LauncherThemeSync.onBroadcast(context, spoofed));
         assertEquals(AtlasTheme.GLASS, LauncherThemeSync.resolveTheme(context, prefs));
         assertEquals(CardTheme.DAY, LauncherThemeSync.resolveMode(context, prefs));
         assertEquals(70, LauncherThemeSync.resolveOpacityPercent(context, prefs, false));
@@ -318,15 +331,29 @@ public class CardThemeTest {
                 WidgetAppearance.defaults(CardStyle.COMPACT), prefs);
         assertEquals(Math.round(70 * 255f / 100f), appearance.backdrop.artworkAlpha);
 
-        android.content.Intent split = new android.content.Intent(LauncherThemeSync.ACTION_THEME_CHANGED)
-                .putExtra("theme_id", "cobalt")
-                .putExtra("theme_id_day", "titanium")
-                .putExtra("theme_id_night", "amber")
-                .putExtra("theme_mode", CardTheme.AUTO)
-                .putExtra("widget_opacity", 80)
-                .putExtra("widget_opacity_day", 95)
-                .putExtra("widget_opacity_night", 65);
-        assertTrue(LauncherThemeSync.onBroadcast(context, split));
+        provider.setRow("current", new Object[]{
+                3, "cobalt", "titanium", "amber", CardTheme.AUTO, 80, 95, 65, 80,
+                AtlasTheme.COBALT.night.card, AtlasTheme.COBALT.night.raised, 0x6E2D3A50,
+                AtlasTheme.COBALT.night.text, AtlasTheme.COBALT.night.textSecondary,
+                AtlasTheme.COBALT.night.accent, AtlasTheme.COBALT.night.accent,
+                AtlasTheme.COBALT.night.softTile, AtlasTheme.COBALT.night.softContent
+        });
+        provider.setRow("day", new Object[]{
+                3, "titanium", "titanium", "amber", CardTheme.AUTO, 95, 95, 65, 95,
+                AtlasTheme.TITANIUM.day.card, AtlasTheme.TITANIUM.day.raised, 0x8CCFCFD6,
+                AtlasTheme.TITANIUM.day.text, AtlasTheme.TITANIUM.day.textSecondary,
+                AtlasTheme.TITANIUM.day.accent, AtlasTheme.TITANIUM.day.accent,
+                AtlasTheme.TITANIUM.day.softTile, AtlasTheme.TITANIUM.day.softContent
+        });
+        provider.setRow("night", new Object[]{
+                3, "amber", "titanium", "amber", CardTheme.AUTO, 65, 95, 65, 65,
+                AtlasTheme.AMBER.night.card, AtlasTheme.AMBER.night.raised, 0x6E423932,
+                AtlasTheme.AMBER.night.text, AtlasTheme.AMBER.night.textSecondary,
+                AtlasTheme.AMBER.night.accent, AtlasTheme.AMBER.night.accent,
+                AtlasTheme.AMBER.night.softTile, AtlasTheme.AMBER.night.softContent
+        });
+        assertTrue(LauncherThemeSync.onBroadcast(context,
+                new android.content.Intent(LauncherThemeSync.ACTION_THEME_CHANGED)));
         assertEquals(AtlasTheme.TITANIUM, LauncherThemeSync.resolveTheme(context, prefs, false));
         assertEquals(AtlasTheme.AMBER, LauncherThemeSync.resolveTheme(context, prefs, true));
         assertEquals(95, LauncherThemeSync.resolveOpacityPercent(context, prefs, false));
@@ -338,32 +365,73 @@ public class CardThemeTest {
         Prefs prefs = new Prefs(context);
         prefs.putThemeSyncLauncher(true);
         prefs.putSyncOpacity(true);
-        android.content.Intent v3 = new android.content.Intent(LauncherThemeSync.ACTION_THEME_CHANGED)
-                .putExtra("version", 3)
-                .putExtra("theme_id", "future_custom")
-                .putExtra("theme_id_day", "future_custom")
-                .putExtra("theme_id_night", "future_custom")
-                .putExtra("theme_mode", CardTheme.AUTO)
-                .putExtra("widget_opacity", -1)
-                .putExtra("widget_opacity_day", -1)
-                .putExtra("widget_opacity_night", -1)
-                .putExtra("is_night", true)
-                .putExtra("effective_opacity", 73)
-                .putExtra("color_surface", 0xFF102030)
-                .putExtra("color_surface_raised", 0xFF203040)
-                .putExtra("color_stroke", 0x90AABBCC)
-                .putExtra("color_text_primary", 0xFFF0F4F8)
-                .putExtra("color_text_secondary", 0xFFA0B0C0)
-                .putExtra("color_accent", 0xFF3399FF)
-                .putExtra("color_media_accent", 0xFF55BBFF)
-                .putExtra("color_soft_tile", 0xFF1A334D)
-                .putExtra("color_soft_content", 0xFF99CCFF);
-        assertTrue(LauncherThemeSync.onBroadcast(context, v3));
+        FakeThemeProvider provider = new FakeThemeProvider();
+        Object[] customNight = new Object[]{
+                3, "future_custom", "future_custom", "future_custom", CardTheme.AUTO,
+                -1, -1, -1, 73, 0xFF102030, 0xFF203040, 0x90AABBCC,
+                0xFFF0F4F8, 0xFFA0B0C0, 0xFF3399FF, 0xFF55BBFF, 0xFF1A334D, 0xFF99CCFF
+        };
+        provider.setRow("current", customNight);
+        provider.setRow("day", customNight);
+        provider.setRow("night", customNight);
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(
+                LauncherThemeSync.AUTHORITY, provider);
+
+        assertTrue(LauncherThemeSync.onBroadcast(context,
+                new android.content.Intent(LauncherThemeSync.ACTION_THEME_CHANGED)));
         assertEquals(73, LauncherThemeSync.resolveOpacityPercent(context, prefs, true));
 
         Context overlay = CardTheme.overlay(context, prefs);
         assertEquals(0xFF102030, CardTheme.color(overlay, R.color.card_background));
         assertEquals(0xFFF0F4F8, CardTheme.color(overlay, R.color.card_text));
         assertEquals(0xFF55BBFF, CardTheme.color(overlay, R.color.card_progress));
+    }
+
+    private static final class FakeThemeProvider extends android.content.ContentProvider {
+        private static final String[] COLUMNS = {
+                "version", "theme_id", "theme_id_day", "theme_id_night", "theme_mode",
+                "widget_opacity", "widget_opacity_day", "widget_opacity_night",
+                "effective_opacity", "color_surface", "color_surface_raised", "color_stroke",
+                "color_text_primary", "color_text_secondary", "color_accent", "color_media_accent",
+                "color_soft_tile", "color_soft_content"
+        };
+        private final java.util.Map<String, Object[]> rows = new java.util.HashMap<>();
+
+        void setRow(String path, Object[] row) {
+            rows.put(path, row);
+        }
+
+        Object[] row(String path) {
+            return rows.get(path);
+        }
+
+        @Override public boolean onCreate() {
+            return true;
+        }
+
+        @Override public android.database.Cursor query(android.net.Uri uri, String[] projection,
+                String selection, String[] selectionArgs, String sortOrder) {
+            Object[] row = rows.get(uri.getLastPathSegment());
+            if (row == null) return null;
+            android.database.MatrixCursor cursor = new android.database.MatrixCursor(COLUMNS, 1);
+            cursor.addRow(row);
+            return cursor;
+        }
+
+        @Override public String getType(android.net.Uri uri) {
+            return null;
+        }
+
+        @Override public android.net.Uri insert(android.net.Uri uri, android.content.ContentValues v) {
+            return null;
+        }
+
+        @Override public int delete(android.net.Uri uri, String s, String[] a) {
+            return 0;
+        }
+
+        @Override public int update(android.net.Uri uri, android.content.ContentValues v, String s, String[] a) {
+            return 0;
+        }
     }
 }
