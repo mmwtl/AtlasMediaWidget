@@ -96,7 +96,9 @@ final class MediaCardView extends FrameLayout {
     private final TransportButton previous;
     private final TransportButton playPause;
     private final TransportButton next;
+    private final LinearLayout radioActions;
     private final LinearLayout favoritesButton;
+    private final ImageView favoritesIcon;
     private final ImageView radioHeart;
     private RadioStationLists.FavoriteChange radioFavoriteChange;
     private RadioStationLists stationLists = RadioStationLists.EMPTY;
@@ -281,19 +283,19 @@ final class MediaCardView extends FrameLayout {
         favoritesButton = new LinearLayout(context);
         favoritesButton.setGravity(Gravity.CENTER_VERTICAL);
         favoritesButton.setPadding(d(11), 0, d(15), 0);
-        ImageView favoritesIcon = new ImageView(context);
+        favoritesIcon = new ImageView(context);
         favoritesIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
         favoritesIcon.setImageResource(R.drawable.ic_radio_favorites);
         favoritesIcon.setImageTintList(
                 android.content.res.ColorStateList.valueOf(color(R.color.card_text)));
-        favoritesButton.addView(favoritesIcon,
-                new LinearLayout.LayoutParams(d(topPillIconDp), d(topPillIconDp)));
+        LinearLayout.LayoutParams favoritesIconParams = new LinearLayout.LayoutParams(
+                d(topPillIconDp), d(topPillIconDp));
+        favoritesIconParams.rightMargin = d(7);
+        favoritesButton.addView(favoritesIcon, favoritesIconParams);
         TextView favoritesLabel = text("ИЗБРАННОЕ", appearance.topRowTextSizeSp,
                 color(R.color.card_text), Typeface.BOLD);
         favoritesLabel.setLetterSpacing(0.05f);
-        LinearLayout.LayoutParams favoritesTextParams = wrap();
-        favoritesTextParams.leftMargin = d(7);
-        favoritesButton.addView(favoritesLabel, favoritesTextParams);
+        favoritesButton.addView(favoritesLabel, wrap());
         favoritesButton.setClickable(true);
         favoritesButton.setFocusable(true);
         favoritesButton.setContentDescription("Лайкнутые радиостанции");
@@ -301,13 +303,37 @@ final class MediaCardView extends FrameLayout {
                 color(R.color.card_pill_stroke), d(19)));
         favoritesButton.setVisibility(GONE);
         favoritesButton.setOnClickListener(v -> toggleFavoritesChooser());
-        LayoutParams favoriteButtonParams = new LayoutParams(
+        radioActions = new LinearLayout(context);
+        radioActions.setGravity(Gravity.CENTER_VERTICAL);
+
+        radioHeart = new ImageView(context);
+        radioHeart.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int heartWidth = d(Math.max(48, topPillHeightDp));
+        int heartHorizontalInset = (heartWidth - d(topPillIconDp)) / 2;
+        int heartVerticalInset = (d(topPillHeightDp) - d(topPillIconDp)) / 2;
+        radioHeart.setPadding(heartHorizontalInset, heartVerticalInset,
+                heartHorizontalInset, heartVerticalInset);
+        radioHeart.setBackground(pillBackground(context, color(R.color.card_pill),
+                color(R.color.card_pill_stroke), d(19)));
+        radioHeart.setVisibility(GONE);
+        radioHeart.setFocusable(true);
+        radioHeart.setOnClickListener(v -> {
+            if (radioFavoriteChange != null) listener.onRadioFavorite(radioFavoriteChange);
+        });
+        LinearLayout.LayoutParams heartParams = new LinearLayout.LayoutParams(
+                heartWidth, LayoutParams.MATCH_PARENT);
+        heartParams.rightMargin = d(6);
+        radioActions.addView(radioHeart, heartParams);
+        radioActions.addView(favoritesButton, new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
+
+        LayoutParams radioActionsParams = new LayoutParams(
                 LayoutParams.WRAP_CONTENT, d(topPillHeightDp));
-        favoriteButtonParams.gravity = Gravity.TOP | Gravity.END;
-        favoriteButtonParams.topMargin = by(appearance.topInsetDp);
-        favoriteButtonParams.rightMargin = bx(topEndInsetDp);
-        addView(favoritesButton, favoriteButtonParams);
-        favoritesButton.addOnLayoutChangeListener((view, left, top, right, bottom,
+        radioActionsParams.gravity = Gravity.TOP | Gravity.END;
+        radioActionsParams.topMargin = by(appearance.topInsetDp);
+        radioActionsParams.rightMargin = bx(topEndInsetDp);
+        addView(radioActions, radioActionsParams);
+        radioActions.addOnLayoutChangeListener((view, left, top, right, bottom,
                 oldLeft, oldTop, oldRight, oldBottom) -> updateStatusPillPosition());
 
         // Player-defined buttons (like, shuffle, …) share one pill in the favorites slot outside
@@ -406,17 +432,6 @@ final class MediaCardView extends FrameLayout {
                 0, LayoutParams.WRAP_CONTENT, 1f);
         textColumnParams.leftMargin = d(15);
         metadata.addView(textColumn, textColumnParams);
-        radioHeart = new ImageView(context);
-        radioHeart.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        radioHeart.setPadding(d(8), d(8), d(8), d(8));
-        radioHeart.setVisibility(GONE);
-        radioHeart.setFocusable(true);
-        radioHeart.setOnClickListener(v -> {
-            if (radioFavoriteChange != null) listener.onRadioFavorite(radioFavoriteChange);
-        });
-        LinearLayout.LayoutParams heartParams = new LinearLayout.LayoutParams(d(40), d(40));
-        heartParams.gravity = Gravity.CENTER_VERTICAL;
-        metadata.addView(radioHeart, heartParams);
         addView(metadata);
 
         progressRow = new LinearLayout(context);
@@ -701,7 +716,7 @@ final class MediaCardView extends FrameLayout {
         }
         favoritesChooser.setVisibility(VISIBLE);
         favoritesChooser.bringToFront();
-        favoritesButton.bringToFront();
+        radioActions.bringToFront();
         updateContentLayout();
     }
 
@@ -769,9 +784,8 @@ final class MediaCardView extends FrameLayout {
                 ? MediaBridgeContract.CAP_TUNE_RADIO : MediaBridgeContract.CAP_NEXT));
         favoritesButton.setVisibility(activeSource.displayId() == MediaSource.Id.RADIO
                 ? VISIBLE : GONE);
-        updateRadioHeart();
         favoritesButton.setEnabled(value.supports(MediaBridgeContract.CAP_TUNE_RADIO));
-        favoritesButton.setAlpha((favoritesButton.isEnabled() ? 1f : 0.45f) * contentAlpha);
+        favoritesButton.setAlpha(favoritesButton.isEnabled() ? 1f : 0.45f);
         renderCustomActions(activeSource.displayId() == MediaSource.Id.RADIO
                 ? List.of() : value.customActions);
         updateStatusPillPosition();
@@ -794,7 +808,6 @@ final class MediaCardView extends FrameLayout {
     void renderDisconnected(String detail) {
         clearPendingSeek();
         snapshot = null;
-        updateRadioHeart();
         activeSource = MediaSource.Id.UNKNOWN;
         favoritesButton.setVisibility(GONE);
         renderCustomActions(List.of());
@@ -831,8 +844,14 @@ final class MediaCardView extends FrameLayout {
 
     private void updateRadioHeart() {
         radioFavoriteChange = stationLists.favoriteChange(snapshot);
-        radioHeart.setVisibility(radioFavoriteChange == null ? GONE : VISIBLE);
-        if (radioFavoriteChange == null) return;
+        favoritesIcon.setVisibility(radioFavoriteChange == null ? VISIBLE : GONE);
+        if (radioFavoriteChange == null) {
+            radioHeart.setVisibility(GONE);
+            return;
+        }
+        boolean chooserVisible = favoritesChooser.getVisibility() == VISIBLE
+                || sourceChooser.getVisibility() == VISIBLE;
+        radioHeart.setVisibility(chooserVisible ? INVISIBLE : VISIBLE);
         boolean add = radioFavoriteChange.add();
         radioHeart.setImageResource(add ? R.drawable.ic_radio_favorites : R.drawable.ic_heart);
         radioHeart.setImageTintList(android.content.res.ColorStateList.valueOf(
@@ -989,6 +1008,7 @@ final class MediaCardView extends FrameLayout {
     }
 
     private void updateContentLayout() {
+        updateRadioHeart();
         boolean compact = style == CardStyle.COMPACT;
         boolean chooserVisible = sourceChooser.getVisibility() == VISIBLE
                 || favoritesChooser.getVisibility() == VISIBLE;
@@ -1294,7 +1314,7 @@ final class MediaCardView extends FrameLayout {
         updateFavoritesEmptyState();
         favoritesChooser.setVisibility(VISIBLE);
         favoritesChooser.bringToFront();
-        favoritesButton.bringToFront();
+        radioActions.bringToFront();
         listener.onRadioStationsRequested();
         scheduleChooserAutoHide();
         updateContentLayout();
@@ -1541,10 +1561,10 @@ final class MediaCardView extends FrameLayout {
     private void updateStatusPillPosition() {
         LayoutParams params = (LayoutParams) statusPill.getLayoutParams();
         if (favoritesButton != null && favoritesButton.getVisibility() == VISIBLE) {
-            LayoutParams favoritesParams = (LayoutParams) favoritesButton.getLayoutParams();
+            LayoutParams favoritesParams = (LayoutParams) radioActions.getLayoutParams();
             int fallbackWidth = d(Math.max(128, appearance.topRowTextSizeSp * 8 + 55));
             params.rightMargin = favoritesParams.rightMargin
-                    + Math.max(favoritesButton.getWidth(), fallbackWidth) + d(8);
+                    + Math.max(radioActions.getWidth(), fallbackWidth) + d(8);
         } else if (customActionsRow != null && customActionsRow.getVisibility() == VISIBLE) {
             LayoutParams actionsParams = (LayoutParams) customActionsRow.getLayoutParams();
             int fallbackWidth = shownCustomActions.size() * customActionSlotWidth
