@@ -41,8 +41,9 @@ final class RadioStationNavigator {
 
     private static int compare(RadioStation station, int band, int frequencyKHz) {
         int bandComparison = Integer.compare(station.band, band);
-        return bandComparison != 0
-                ? bandComparison : Integer.compare(station.frequencyKHz, frequencyKHz);
+        return bandComparison != 0 ? bandComparison
+                : Integer.compare(normalizedFrequency(station.frequencyKHz),
+                        normalizedFrequency(frequencyKHz));
     }
 
     static int currentIndex(List<RadioStation> stations, MediaSnapshot snapshot) {
@@ -51,7 +52,7 @@ final class RadioStationNavigator {
         if (radioId != null) {
             for (int index = 0; index < stations.size(); index++) {
                 RadioStation station = stations.get(index);
-                if (station.band == radioId[0] && station.frequencyKHz == radioId[1]) return index;
+                if (compare(station, radioId[0], radioId[1]) == 0) return index;
             }
             for (int index = 0; index < stations.size(); index++) {
                 if (stations.get(index).frequencyKHz == radioId[1]) return index;
@@ -68,7 +69,11 @@ final class RadioStationNavigator {
         return -1;
     }
 
-    private static int[] parseMediaId(String mediaId) {
+    static int normalizedFrequency(int value) {
+        return value >= 8_750 && value <= 10_800 ? value * 10 : value;
+    }
+
+    static int[] parseMediaId(String mediaId) {
         if (mediaId == null || !mediaId.startsWith("radio:")) return null;
         String[] parts = mediaId.split(":", 4);
         if (parts.length < 3) return null;

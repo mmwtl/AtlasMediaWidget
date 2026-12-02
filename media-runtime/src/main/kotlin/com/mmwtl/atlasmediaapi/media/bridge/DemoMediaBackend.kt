@@ -229,7 +229,8 @@ class DemoMediaBackend(
         val artist = if (isRadio) radioStation.formattedFrequency else track!!.artist
         val album = if (isRadio) radioStation.genre else track!!.album
         val color = if (isRadio) colorForStation(radioStation) else track!!.color
-        val mediaId = "demo:${source.name}:${if (isRadio) radioStation.id else trackIndex}"
+        val mediaId = if (isRadio) "radio:${radioStation.band}:${radioStation.frequencyKHz}"
+            else "demo:${source.name}:$trackIndex"
         val actions = playbackActions(isRadio)
         val providedArtworkUri = if (isRadio) radioStation.artworkUri else ""
         // Like the real backends, a command for the same track keeps its normalized cover.

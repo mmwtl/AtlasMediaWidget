@@ -23,6 +23,7 @@ final class MediaBridgeContract {
     static final int IMPORT_RADIO_CATALOG = 15;
     static final int MANAGE_RADIO_CATALOG = 16;
     static final int GET_RADIO_PACK_CITIES = 17;
+    static final int SET_RADIO_FAVORITE = 18;
 
     static final int REGISTERED = 100;
     static final int SNAPSHOT = 101;
@@ -41,6 +42,7 @@ final class MediaBridgeContract {
     static final int RADIO_CATALOG_IMPORTED = 115;
     static final int RADIO_CATALOG_MANAGED = 116;
     static final int RADIO_PACK_CITIES = 117;
+    static final int RADIO_FAVORITES_SCOPE_CHANGED = 118;
 
     static final long CAP_PLAY = 0x01L;
     static final long CAP_PAUSE = 0x02L;
@@ -105,6 +107,8 @@ final class MediaBridgeContract {
     static final String K_CUSTOM_ACTION_NAME = "customActionName";
     static final String K_CUSTOM_ACTION_ICON = "customActionIcon";
     static final String K_CUSTOM_ACTION_PACKAGE = "customActionPackage";
+    static final String K_RADIO_CITY_FAVORITES = "radioCityFavorites";
+    static final String K_RADIO_FAVORITES_SCOPE = "radioFavoritesScope";
     static final String K_RADIO_SAVED_STATIONS = "radioSavedStations";
     static final String K_RADIO_FAVORITE_STATIONS = "radioFavoriteStations";
     static final String K_RADIO_STATION_ID = "radioStationId";

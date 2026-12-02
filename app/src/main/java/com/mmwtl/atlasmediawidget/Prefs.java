@@ -26,6 +26,7 @@ final class Prefs {
     static final String KEY_CARD_WIDTH_PX = "card_width_px";
     static final String KEY_CARD_HEIGHT_PX = "card_height_px";
     static final String KEY_APP_UI_SCALE_TENTHS = "app_ui_scale_tenths";
+    static final String KEY_RADIO_CITY_FAVORITES = "radio_city_favorites";
     static final String KEY_RADIO_SAVED_NAVIGATION = "radio_saved_navigation";
     static final String KEY_RADIO_FAVORITES_NAVIGATION = "radio_favorites_navigation";
     static final String KEY_RADIO_FAVORITES_COLUMNS = "radio_favorites_columns";
@@ -1069,6 +1070,7 @@ final class Prefs {
         SharedPreferences.Editor editor = preferences.edit()
                 .putString(KEY_DISPLAY_MODE, data.widgetMode ? "widget" : "overlay")
                 .putBoolean(KEY_AUTO_START, data.autoStart)
+                .putBoolean(KEY_RADIO_CITY_FAVORITES, data.radioCityFavorites)
                 .putBoolean(KEY_RADIO_SAVED_NAVIGATION, data.radioSavedNavigation)
                 .putBoolean(KEY_RADIO_FAVORITES_NAVIGATION,
                         data.radioFavoritesNavigation)

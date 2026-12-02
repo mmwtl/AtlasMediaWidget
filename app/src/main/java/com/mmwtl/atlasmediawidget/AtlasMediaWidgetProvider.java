@@ -205,6 +205,17 @@ public final class AtlasMediaWidgetProvider extends AppWidgetProvider {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    private static PendingIntent radioHeartClick(Context context, int id,
+            RadioStationLists.FavoriteChange change) {
+        Intent intent = new Intent(context, OverlayService.class)
+                .setAction(ACTION_COMMAND)
+                .setData(new Uri.Builder().scheme("atlasmediawidget").authority(String.valueOf(id))
+                        .appendPath("radio_heart").appendPath(change.token()).build())
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                .putExtra(EXTRA_CONTROL, "radio_heart");
+        return PendingIntent.getForegroundService(context, id, intent, PendingIntent.FLAG_IMMUTABLE);
+    }
+
     static PendingIntent click(Context context, int id, String action, boolean command) {
         Intent intent = new Intent(context, command ? OverlayService.class
                 : "settings".equals(action) ? MainActivity.class : WidgetControlActivity.class)
@@ -262,6 +273,7 @@ public final class AtlasMediaWidgetProvider extends AppWidgetProvider {
             card.setCustomActionPolicy(prefs.playerActionsCount(), prefs.playerActionRules());
             card.setSourceTiles(prefs.sourceTiles(),
                     prefs.getBoolean(Prefs.KEY_PLAYER_ICONS_MONO, false));
+            if (favorites != null) card.setRadioStations(favorites.lists());
             if (snapshot == null || !connected) card.renderWidgetUnavailable(connected);
             else card.renderSnapshot(snapshot, true);
             boolean showSources = "sources".equals(chooser) && snapshot != null && connected;
@@ -361,6 +373,12 @@ public final class AtlasMediaWidgetProvider extends AppWidgetProvider {
                 }, rect, command || "sources".equals(action) || "favorites".equals(action));
             }
             if (!connected || snapshot == null) return;
+            RadioStationLists.FavoriteChange favoriteChange = card.radioFavoriteChange();
+            if (favoriteChange != null) {
+                View heart = card.widgetTarget("radio_heart");
+                addTarget(context, id, heart.getContentDescription().toString(),
+                        card.widgetBounds(heart), radioHeartClick(context, id, favoriteChange));
+            }
             for (int slot = 0; slot < MediaCardView.MAX_CUSTOM_ACTIONS; slot++) {
                 MediaCustomAction customAction = card.widgetCustomAction(slot);
                 if (customAction == null) break;

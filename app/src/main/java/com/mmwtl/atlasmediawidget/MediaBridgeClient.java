@@ -24,6 +24,7 @@ final class MediaBridgeClient {
         void onCommandResult(String requestId, int status, String message, long generation);
         void onRadioStations(RadioStationLists lists);
         void onRadioStationsError(int status, String message);
+        default void onRadioFavoritesScopeChanged() {}
     }
 
     interface SettingsCallback {
@@ -124,6 +125,7 @@ final class MediaBridgeClient {
     private long startedAt;
     private long bindStartedAt;
     private long registerStartedAt;
+    private String radioStationsRequestId = "";
 
     private final ServiceConnection connection = new ServiceConnection() {
         @Override
@@ -250,9 +252,37 @@ final class MediaBridgeClient {
         sendSimple(MediaBridgeContract.GET_SNAPSHOT, requestId("snapshot"), null);
     }
 
-    void requestRadioStations() {
-        sendSimple(MediaBridgeContract.GET_RADIO_STATIONS,
-                requestId("radio-stations"), null);
+    void requestRadioStations(boolean cityFavorites) {
+        Bundle extra = new Bundle();
+        extra.putBoolean(MediaBridgeContract.K_RADIO_CITY_FAVORITES, cityFavorites);
+        requestRadioStations(MediaBridgeContract.GET_RADIO_STATIONS, extra);
+    }
+
+    void setRadioFavorite(String scope, int band, int frequency, boolean favorite) {
+        Bundle extra = new Bundle();
+        extra.putString(MediaBridgeContract.K_RADIO_FAVORITES_SCOPE, scope);
+        extra.putInt(MediaBridgeContract.K_RADIO_BAND, band);
+        extra.putInt(MediaBridgeContract.K_RADIO_FREQUENCY_KHZ, frequency);
+        extra.putBoolean(MediaBridgeContract.K_RADIO_FAVORITE, favorite);
+        requestRadioStations(MediaBridgeContract.SET_RADIO_FAVORITE, extra);
+    }
+
+    private void requestRadioStations(int command, Bundle extra) {
+        String id = requestId("radio-stations");
+        radioStationsRequestId = id;
+        sendSimple(command, id, extra);
+        main.postDelayed(() -> {
+            if (acceptRadioStationsResponse(id)) {
+                listener.onRadioStationsError(MediaBridgeContract.STATUS_FAILED,
+                        "Радиосервис не ответил");
+            }
+        }, REQUEST_TIMEOUT_MS);
+    }
+
+    private boolean acceptRadioStationsResponse(String id) {
+        if (id.isEmpty() || !radioStationsRequestId.equals(id)) return false;
+        radioStationsRequestId = "";
+        return true;
     }
 
     String sendCommand(String command) {
@@ -529,13 +559,18 @@ final class MediaBridgeClient {
                         listener.onSnapshot(snapshot);
                     });
                 }
+                case MediaBridgeContract.RADIO_FAVORITES_SCOPE_CHANGED ->
+                        main.post(listener::onRadioFavoritesScopeChanged);
                 case MediaBridgeContract.RADIO_STATIONS -> {
+                    String requestId = data.getString(MediaBridgeContract.K_REQUEST_ID, "");
                     int status = data.getInt(MediaBridgeContract.K_STATUS, -1);
                     if (status == MediaBridgeContract.STATUS_OK) {
                         RadioStationLists lists = RadioStationLists.fromBundle(data);
-                        main.post(() -> listener.onRadioStations(lists));
+                        main.post(() -> {
+                            if (acceptRadioStationsResponse(requestId)) listener.onRadioStations(lists);
+                        });
                     } else {
-                        postRadioStationsError(status,
+                        postRadioStationsError(requestId, status,
                                 data.getString(MediaBridgeContract.K_MESSAGE, ""));
                     }
                 }
@@ -655,7 +690,7 @@ final class MediaBridgeClient {
                     String detail = data.getString(MediaBridgeContract.K_MESSAGE, "");
                     boolean handled = dispatchError(requestId, status, detail);
                     if (!handled && requestId.startsWith("radio-stations-")) {
-                        postRadioStationsError(status, detail);
+                        postRadioStationsError(requestId, status, detail);
                     } else if (!handled && !requestId.startsWith("radio-stations-")) {
                         postCommandResult(requestId, status, detail,
                                 data.getLong(MediaBridgeContract.K_GENERATION));
@@ -674,7 +709,8 @@ final class MediaBridgeClient {
             dispatchError(data.getString(MediaBridgeContract.K_REQUEST_ID, ""),
                     MediaBridgeContract.STATUS_FAILED, "Некорректный ответ медиасервиса");
             if (message.what == MediaBridgeContract.RADIO_STATIONS) {
-                postRadioStationsError(1, "Некорректный список радиостанций");
+                postRadioStationsError(data.getString(MediaBridgeContract.K_REQUEST_ID, ""),
+                        MediaBridgeContract.STATUS_FAILED, "Некорректный список радиостанций");
             }
         }
         return true;
@@ -918,8 +954,10 @@ final class MediaBridgeClient {
         main.post(() -> listener.onCommandResult(requestId, status, message, generation));
     }
 
-    private void postRadioStationsError(int status, String message) {
-        main.post(() -> listener.onRadioStationsError(status, message));
+    private void postRadioStationsError(String requestId, int status, String message) {
+        main.post(() -> {
+            if (acceptRadioStationsResponse(requestId)) listener.onRadioStationsError(status, message);
+        });
     }
 
     private void addPendingCallback(String requestId, Object callback) {

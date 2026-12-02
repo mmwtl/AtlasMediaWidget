@@ -169,6 +169,7 @@ public final class OverlayService extends Service
     private boolean visibilityReceiverRegistered;
     private boolean destroyed;
     private long fastProbeUntil;
+    private boolean cityRadioFavorites;
     private RadioStationLists radioStations = RadioStationLists.EMPTY;
     private boolean radioStationsRequestInFlight;
 
@@ -305,6 +306,7 @@ public final class OverlayService extends Service
         super.onCreate();
         createdAt = SystemClock.elapsedRealtime();
         prefs = new Prefs(this);
+        cityRadioFavorites = prefs.getBoolean(Prefs.KEY_RADIO_CITY_FAVORITES, false);
         LauncherThemeSync.pull(this);
         windowManager = getSystemService(WindowManager.class);
         artworkLoader = new ArtworkLoader(this, this);
@@ -346,6 +348,11 @@ public final class OverlayService extends Service
             widgetRenderKey = null;
         }
         syncDisplayMode();
+        boolean cityFavorites = prefs.getBoolean(Prefs.KEY_RADIO_CITY_FAVORITES, false);
+        if (cityRadioFavorites != cityFavorites) {
+            cityRadioFavorites = cityFavorites;
+            refreshRadioFavorites();
+        }
         if (AtlasMediaWidgetProvider.ACTION_COMMAND.equals(action) && prefs.isWidgetMode()
                 && AtlasMediaWidgetProvider.owns(this, intent.getIntExtra(
                         AppWidgetManager.EXTRA_APPWIDGET_ID, 0))) {
@@ -358,6 +365,11 @@ public final class OverlayService extends Service
                     || "favorite".equals(control)) {
                 executeWidgetFavoritesAction(id, control,
                         intent.getStringExtra(WidgetFavoritesService.EXTRA_STATION_ID));
+            } else if ("radio_heart".equals(control) && intent.getData() != null) {
+                var change = radioStations.favoriteChange(widgetSnapshot());
+                if (change != null && change.token().equals(intent.getData().getLastPathSegment())) {
+                    onRadioFavorite(change);
+                }
             } else {
                 if ("custom".equals(control)) {
                     String customAction = intent.getStringExtra(
@@ -869,8 +881,13 @@ public final class OverlayService extends Service
                     + snapshot.generation + " during transport reconciliation");
             return;
         }
+        MediaSnapshot previous = reducer.visibleSnapshot(now);
         if (!reducer.accept(snapshot)) return;
         lastWidgetSnapshotAt = now;
+        if (cityRadioFavorites && previous != null
+                && "DEMO".equals(previous.appSource) != "DEMO".equals(snapshot.appSource)) {
+            refreshRadioFavorites();
+        }
         // Pauses and stream changes count even while no card is drawn.
         liveClock.elapsed(reducer.visibleSnapshot(now), now);
         executeWidgetCommand();
@@ -914,7 +931,7 @@ public final class OverlayService extends Service
                 + " generation=" + radioStations.generation);
         if (card != null) card.setRadioStations(radioStations);
         widgetFavoritesError = null;
-        if (!openFavoritesWidgetIds.isEmpty()) renderWidgets(true);
+        if (cityRadioFavorites || !openFavoritesWidgetIds.isEmpty()) renderWidgets(true);
         int direction = pendingRadioNavigation.consume(visibleSource());
         if (direction != 0) {
             MediaSnapshot visible = reducer.visibleSnapshot(SystemClock.elapsedRealtime());
@@ -945,7 +962,21 @@ public final class OverlayService extends Service
                 + " message=" + detail);
         if (card != null) card.setRadioStationsError(detail);
         widgetFavoritesError = detail;
-        if (!openFavoritesWidgetIds.isEmpty()) renderWidgets(true);
+        if (cityRadioFavorites || !openFavoritesWidgetIds.isEmpty()) renderWidgets(true);
+    }
+
+    @Override public void onRadioFavoritesScopeChanged() {
+        refreshRadioFavorites();
+    }
+
+    private void refreshRadioFavorites() {
+        radioStations = RadioStationLists.EMPTY;
+        radioStationsRequestInFlight = false;
+        widgetFavoritesError = null;
+        pendingRadioNavigation.clear();
+        if (card != null) card.setRadioStations(radioStations);
+        requestRadioStations();
+        renderWidgets(true);
     }
 
     @Override public boolean onDragTouch(View view, MotionEvent event) {
@@ -1060,6 +1091,15 @@ public final class OverlayService extends Service
         requestRadioStations();
     }
 
+    @Override public void onRadioFavorite(RadioStationLists.FavoriteChange change) {
+        MediaSnapshot visible = reducer.visibleSnapshot(SystemClock.elapsedRealtime());
+        if (!cityRadioFavorites || radioStationsRequestInFlight
+                || bridgeState != MediaBridgeClient.State.CONNECTED
+                || !change.equals(radioStations.favoriteChange(visible))) return;
+        radioStationsRequestInFlight = true;
+        bridge.setRadioFavorite(change.scope(), change.band(), change.frequency(), change.add());
+    }
+
     @Override public void onRadioStation(RadioStation station) {
         tuneRadio(station);
     }
@@ -1097,7 +1137,7 @@ public final class OverlayService extends Service
         if (radioStationsRequestInFlight
                 || bridgeState != MediaBridgeClient.State.CONNECTED) return;
         radioStationsRequestInFlight = true;
-        bridge.requestRadioStations();
+        bridge.requestRadioStations(cityRadioFavorites);
     }
 
     private void tuneRadio(RadioStation station) {

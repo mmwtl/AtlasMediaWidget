@@ -77,6 +77,9 @@ data class RadioCatalogInfo(
     val activeRegion: String = "",
 )
 
+internal fun RadioCatalogInfo.favoritesScope(): String =
+    if (activeCityKey.isEmpty()) activeId else "$activeId/$activeCityKey"
+
 /**
  * Keeps several named radio catalogs and serves the active one.
  *
@@ -137,6 +140,7 @@ class RadioCatalogRepository(
         const val MAX_ZIP_UNCOMPRESSED_BYTES = 64L * 1024L * 1024L // 64 MB
         const val MAX_ZIP_ENTRIES = 10_000
 
+        private const val MAX_CITY_FAVORITES = 256
         private val CATALOG_ID = Regex("^[0-9a-f]{32}$")
         private val STORED_COVER = Regex("^[0-9a-f]{64}\\.(png|jpg|webp)$")
         private val SAFE_COVER_NAME = Regex("^[a-zA-Z0-9._-]+$")
@@ -296,6 +300,56 @@ class RadioCatalogRepository(
             ?: loadBuiltIn()
         generation++
         _catalogInfoFlow.value = buildCatalogInfo()
+    }
+
+    /**
+     * City favorites are kept apart from the catalog ZIP and OneOS. A single-city import uses
+     * its catalog ID alone. Store the receiver's raw frequency for tuning.
+     */
+    @Synchronized
+    internal fun cityFavorites(
+        demoStations: List<RadioStationSnapshot>?,
+        expectedScope: String?,
+        target: RadioStationTarget?,
+        favorite: Boolean,
+    ): Pair<String, List<RadioStationSnapshot>> {
+        val catalogScope = getCatalogInfo().favoritesScope()
+        val scope = if (demoStations == null) catalogScope else "demo/$catalogScope"
+        val key = "favorites/$scope"
+        val entries = prefs.getStringSet(key, emptySet()).orEmpty()
+        val targets = entries.mapNotNull { entry ->
+            val band = entry.substringBefore(':').toIntOrNull() ?: return@mapNotNull null
+            val frequency = entry.substringAfter(':').toIntOrNull() ?: return@mapNotNull null
+            RadioStationTarget(frequency, band)
+        }.toMutableList()
+        if (target != null && expectedScope == scope && target.band in 1..2 &&
+            isSupportedRadioFrequency(target.frequencyKHz, target.band)
+        ) {
+            val matching = targets.indexOfFirst {
+                it.band == target.band &&
+                    radioCatalogFrequencyKHz(it.frequencyKHz) ==
+                    radioCatalogFrequencyKHz(target.frequencyKHz)
+            }
+            if (favorite && matching < 0 && targets.size < MAX_CITY_FAVORITES) targets += target
+            if (!favorite && matching >= 0) targets.removeAt(matching)
+            val updated = targets.mapTo(mutableSetOf()) { "${it.band}:${it.frequencyKHz}" }
+            if (updated != entries) prefs.edit().putStringSet(key, updated).apply()
+        }
+
+        return scope to targets
+            .sortedWith(compareBy<RadioStationTarget> { it.band }
+                .thenBy { radioCatalogFrequencyKHz(it.frequencyKHz) })
+            .map { station ->
+                if (demoStations != null) {
+                    demoStations.firstOrNull {
+                        it.band == station.band && it.frequencyKHz == station.frequencyKHz
+                    }?.let { return@map it.copy(favorite = true) }
+                }
+                val catalogStation = lookup(station.frequencyKHz).takeIf { demoStations == null }
+                station.toOneOsFrequency().toRadioStationSnapshot(
+                    catalogStation, favorite = true, artworkUri = catalogStation?.let(::artworkUri).orEmpty(),
+                )
+            }
     }
 
     fun lookup(frequency: Int): RadioStation? = active.stations.let { stations ->

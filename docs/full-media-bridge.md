@@ -61,7 +61,7 @@ Binding is established via explicit Intent (`bindService`):
 | `2` | `UNREGISTER` | Отписка клиента и отзыв выданных URI / Unregister client and revoke URI grants | `protocolVersion` (int), `replyTo` (Messenger) |
 | `3` | `GET_SNAPSHOT` | Разовый запрос текущего снимка / One-shot request for current snapshot | `protocolVersion` (int), optional `requestId` (String), `replyTo` (Messenger) |
 | `4` | `COMMAND` | Отправка команды воспроизведения или источника / Dispatch playback or source command | `protocolVersion` (int), `requestId` (String), `command` (String), payload, `replyTo` (Messenger) |
-| `5` | `GET_RADIO_STATIONS` | Запрос сохранённых и избранных станций / Request saved and favorite radio stations | `protocolVersion` (int), optional `requestId` (String), `replyTo` (Messenger) |
+| `5` | `GET_RADIO_STATIONS` | Запрос сохранённых и избранных станций / Request saved and favorite radio stations | `protocolVersion`, `requestId`, `replyTo`, optional `radioCityFavorites` (boolean, default false) |
 | `6` | `GET_SETTINGS` | Снимок медианастроек / Media settings snapshot | `protocolVersion`, `requestId`, `replyTo` |
 | `7` | `UPDATE_SETTINGS` | Обновить параметры / Update settings | `protocolVersion`, optional `expectedRevision`, поля настроек в плоском Bundle / flat settings fields, `requestId`, `replyTo` |
 | `8` | `EXPORT_MEDIA_BACKUP` | Экспорт настроек без радио / Export settings without radio | `protocolVersion`, `fileDescriptor` (write PFD), `requestId`, `replyTo` |
@@ -74,6 +74,7 @@ Binding is established via explicit Intent (`bindService`):
 | `15` | `IMPORT_RADIO_CATALOG` | Добавить каталог или набор, заменить каталог / Add a catalog or pack, replace a catalog | `protocolVersion`, `fileDescriptor` (read PFD), optional `catalogName`, optional `catalogId` (заменяемый / to replace), `requestId`, `replyTo` |
 | `16` | `MANAGE_RADIO_CATALOG` | Включить, переименовать или удалить каталог / Activate, rename or delete a catalog | `protocolVersion`, `catalogAction` (`ACTIVATE`/`RENAME`/`DELETE`), `catalogId`, `catalogCityKey` для набора / for a pack, `catalogName` для / for `RENAME`, `requestId`, `replyTo` |
 | `17` | `GET_RADIO_PACK_CITIES` | Города набора / Cities of a pack | `protocolVersion`, `catalogId`, `fileDescriptor` (write PFD), `requestId`, `replyTo` |
+| `18` | `SET_RADIO_FAVORITE` | Добавить или убрать станцию из избранного Atlas / Set Atlas favorite membership | `protocolVersion`, `requestId`, `replyTo`, `radioFavoritesScope`, `radioBand`, `radioFrequencyKHz`, `radioFavorite` |
 
 ### Сервис → Клиент (Service → Client)
 
@@ -83,7 +84,7 @@ Binding is established via explicit Intent (`bindService`):
 | `101` | `SNAPSHOT` | Атомарный снимок медиасостояния / Atomic media state snapshot | Flat Bundle со всеми полями снимка (см. ниже) |
 | `102` | `COMMAND_RESULT` | Асинхронный результат выполнения команды / Command execution result | `protocolVersion`, `requestId`, `status`, `message`, `generation` |
 | `103` | `ERROR` | Ошибка протокола или неподдерживаемая версия / Protocol error or version mismatch | `protocolVersion`, `status`, `message`, optional `requestId` |
-| `104` | `RADIO_STATIONS` | Списки радиостанций с обложками / Station lists with artwork | `protocolVersion`, `generation`, `radioSavedStations`, `radioFavoriteStations` |
+| `104` | `RADIO_STATIONS` | Списки радиостанций с обложками / Station lists with artwork | `protocolVersion`, `requestId`, `generation`, `radioSavedStations`, `radioFavoriteStations`, `radioFavoritesScope` |
 | `105` | `SETTINGS` | Снимок настроек / Settings snapshot | `protocolVersion`, `status`, `requestId`, плоские поля снимка / flat snapshot, `settingsRevision` |
 | `106` | `SETTINGS_UPDATED` | Настройки сохранены / Settings saved | `protocolVersion`, `status`, `requestId`, flat snapshot with `settingsRevision` |
 | `107` | `MEDIA_BACKUP_EXPORTED` | ZIP записан в дескриптор клиента / Client file written | `protocolVersion`, `status`, `requestId` |
@@ -96,6 +97,15 @@ Binding is established via explicit Intent (`bindService`):
 | `115` | `RADIO_CATALOG_IMPORTED` | Каталог или набор загружен / Catalog or pack loaded | `protocolVersion`, `status`, `requestId`, `catalogStationCount`, `catalogId`, `catalogName`, `catalogPackId`, `catalogPackName`, `catalogCount`, `settingsRevision` |
 | `116` | `RADIO_CATALOG_MANAGED` | Каталог включён, переименован или удалён / Catalog activated, renamed or deleted | `protocolVersion`, `status`, `requestId`, flat snapshot with `settingsRevision` |
 | `117` | `RADIO_PACK_CITIES` | JSON городов записан / City JSON written | `protocolVersion`, `status`, `requestId`, `catalogCount` |
+| `118` | `RADIO_FAVORITES_SCOPE_CHANGED` | Сменился активный каталог или город / The active catalog or city changed | `protocolVersion` |
+
+`SET_RADIO_FAVORITE` возвращает `RADIO_STATIONS` с текущим списком Atlas. Правка применяется,
+если `radioFavoritesScope` из предыдущего ответа совпадает с текущим. Избранное Atlas
+доступно для FM/AM. Настройка источника входит в копию настроек, списки Atlas хранятся на устройстве.
+
+`SET_RADIO_FAVORITE` returns the current Atlas list as `RADIO_STATIONS`. It applies the edit
+when the `radioFavoritesScope` from the last reply still matches. Atlas favorites support FM/AM.
+Settings backups include the source selection. Atlas lists are stored on the device.
 
 ---
 

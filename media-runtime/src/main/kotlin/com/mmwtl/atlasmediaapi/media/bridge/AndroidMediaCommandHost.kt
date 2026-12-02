@@ -872,12 +872,12 @@ class AndroidMediaCommandHost(
         return true
     }
 
-    fun radioStationLists(): RadioStationLists? {
+    fun radioStationLists(includeFavorites: Boolean): RadioStationLists? {
         val center = mediaCenter() ?: return null
         val radio = center.radioManager.takeIf { it.isAlive } ?: return null
-        val favorites = mergeRadioStations(
+        val favorites = if (includeFavorites) mergeRadioStations(
             runCatching { radio.collectionStationsList }.getOrNull().orEmpty(),
-        ).take(MAX_RADIO_STATIONS_PER_LIST)
+        ).take(MAX_RADIO_STATIONS_PER_LIST) else emptyList()
         val saved = mergeRadioStations(
             buildList {
                 addAll(runCatching { radio.scanStationsList }.getOrNull().orEmpty())
@@ -896,7 +896,9 @@ class AndroidMediaCommandHost(
 
         return RadioStationLists(
             saved = saved.map { station ->
-                mapStation(station, favorites.any { sameRadioStation(station, it) })
+                mapStation(station, favorites.any { sameRadioStation(station, it) }).let {
+                    if (includeFavorites) it else it.copy(favorite = false)
+                }
             },
             favorites = favorites.map { mapStation(it, favorite = true) },
         )

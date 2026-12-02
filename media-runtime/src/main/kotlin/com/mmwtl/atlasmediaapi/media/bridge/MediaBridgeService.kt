@@ -52,6 +52,22 @@ class MediaBridgeService : Service() {
                 clients.values.toList().forEach { client -> sendSnapshot(client, snapshot) }
             }
         }
+        scope.launch {
+            var previous = coordinator.radioCatalogRepository.getCatalogInfo().favoritesScope()
+            coordinator.radioCatalogRepository.catalogInfoFlow.collect { catalog ->
+                val current = catalog.favoritesScope()
+                if (current != previous) {
+                    previous = current
+                    clients.values.toList().forEach { client ->
+                        send(client.messenger, MediaBridgeContract.ServerMessage.RADIO_FAVORITES_SCOPE_CHANGED,
+                            Bundle().apply {
+                                putInt(MediaBridgeContract.Key.PROTOCOL_VERSION,
+                                    MediaBridgeContract.PROTOCOL_VERSION)
+                            })
+                    }
+                }
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder = incomingMessenger.binder
@@ -85,8 +101,9 @@ class MediaBridgeService : Service() {
                 MediaBridgeContract.ClientMessage.COMMAND ->
                     handleCommand(message)
 
-                MediaBridgeContract.ClientMessage.GET_RADIO_STATIONS ->
-                    handleGetRadioStations(message)
+                MediaBridgeContract.ClientMessage.GET_RADIO_STATIONS,
+                MediaBridgeContract.ClientMessage.SET_RADIO_FAVORITE ->
+                    handleRadioStations(message)
 
                 in MediaBridgeContract.ClientMessage.GET_SETTINGS..MediaBridgeContract.ClientMessage.GET_RADIO_PACK_CITIES -> {
                     // Handler recycles the incoming Message after returning; retain a copy for IO work.
@@ -298,16 +315,37 @@ class MediaBridgeService : Service() {
         }
     }
 
-    private fun handleGetRadioStations(message: Message) {
+    private fun handleRadioStations(message: Message) {
         val client = registeredClient(message) ?: return
-        val requestId = message.data?.getString(MediaBridgeContract.Key.REQUEST_ID).orEmpty()
+        val data = message.data
+        val requestId = data.getString(MediaBridgeContract.Key.REQUEST_ID).orEmpty()
+        val editFavorite = message.what == MediaBridgeContract.ClientMessage.SET_RADIO_FAVORITE
+        val useCityFavorites = editFavorite || data.getBoolean(MediaBridgeContract.Key.RADIO_CITY_FAVORITES)
+        if (useCityFavorites && !isSettingsAllowed(message)) {
+            sendError(client.messenger, requestId, MediaBridgeContract.Status.UNAUTHORIZED,
+                "Radio favorites IPC restricted")
+            return
+        }
+        val expectedScope = if (editFavorite) data.getString(MediaBridgeContract.Key.RADIO_FAVORITES_SCOPE) else null
+        val target = if (editFavorite) RadioStationTarget(
+            data.getInt(MediaBridgeContract.Key.RADIO_FREQUENCY_KHZ),
+            data.getInt(MediaBridgeContract.Key.RADIO_BAND),
+        ) else null
+        val favorite = data.getBoolean(MediaBridgeContract.Key.RADIO_FAVORITE)
         scope.launch(Dispatchers.IO) {
+            var favoritesScope = ""
             val lists = runCatching {
-                if (coordinator.isDemoMode()) coordinator.demoBackend.radioStationLists()
-                else coordinator.commandHost.radioStationLists()
-            }
-                .onFailure(Timber::e)
-                .getOrNull()
+                val demo = coordinator.isDemoMode()
+                val native = if (demo) coordinator.demoBackend.radioStationLists()
+                    else coordinator.commandHost.radioStationLists(includeFavorites = !useCityFavorites)
+                if (useCityFavorites) {
+                    val (scopeKey, favorites) = coordinator.radioCatalogRepository.cityFavorites(
+                        native?.saved?.takeIf { demo }, expectedScope, target, favorite,
+                    )
+                    favoritesScope = scopeKey
+                    RadioStationLists(native?.saved.orEmpty(), favorites)
+                } else native
+            }.onFailure(Timber::e).getOrNull()
             scope.launch {
                 val currentClient = clients[client.messenger.binder] ?: return@launch
                 if (lists == null) {
@@ -318,7 +356,7 @@ class MediaBridgeService : Service() {
                         "OneOS radio backend unavailable",
                     )
                 } else {
-                    sendRadioStations(currentClient, requestId, lists)
+                    sendRadioStations(currentClient, requestId, lists, favoritesScope)
                 }
             }
         }
@@ -370,11 +408,13 @@ class MediaBridgeService : Service() {
         client: Client,
         requestId: String,
         lists: RadioStationLists,
+        favoritesScope: String,
     ) {
         (lists.saved + lists.favorites).forEach { station ->
             grantArtworkUri(client, station.artworkUri)
         }
         val data = lists.toBundle().apply {
+            putString(MediaBridgeContract.Key.RADIO_FAVORITES_SCOPE, favoritesScope)
             putString(MediaBridgeContract.Key.REQUEST_ID, requestId)
             putInt(MediaBridgeContract.Key.STATUS, MediaBridgeContract.Status.OK)
             putLong(

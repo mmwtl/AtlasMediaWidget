@@ -98,6 +98,28 @@ class RadioCatalogPackTest {
     }
 
     @Test
+    fun `favorites survive city changes and ignore edits from the previous city`() {
+        val pack = importPack(penza, moscow.copy(rows = "100100,Другая станция,FM,radio7.png\n"))
+        val station = RadioStationTarget(frequencyKHz = 10010, band = 1)
+        repository.activateCatalog(pack.id, "penza")
+        val penzaScope = repository.getCatalogInfo().favoritesScope()
+
+        assertEquals("Радио 7", repository.cityFavorites(null, penzaScope, station, true).second.single().name)
+        repository.activateCatalog(pack.id, "moscow")
+        val (moscowScope, moscowFavorites) = repository.cityFavorites(null, penzaScope, station, true)
+        assertTrue(moscowFavorites.isEmpty())
+        assertEquals("Другая станция", repository.cityFavorites(null, moscowScope, station, true).second.single().name)
+
+        repository = RadioCatalogRepository(context)
+        repository.activateCatalog(pack.id, "penza")
+        assertEquals(10010, repository.cityFavorites(null, null, null, false).second.single().frequencyKHz)
+        assertTrue(repository.cityFavorites(null, penzaScope, station.copy(frequencyKHz = 100100), false)
+            .second.isEmpty())
+        repository.activateCatalog(pack.id, "moscow")
+        assertEquals(1, repository.cityFavorites(null, null, null, false).second.size)
+    }
+
+    @Test
     fun `a pack needs a known city and a single catalog takes none`() {
         val pack = importPack(penza)
         val single = repository.importCatalogZip(ByteArrayInputStream(single("90000,A,FM,\n")), name = "A").getOrThrow()

@@ -12,14 +12,40 @@ final class RadioStationLists {
     static final RadioStationLists EMPTY = new RadioStationLists(0L, List.of(), List.of());
 
     final long generation;
+    final String favoritesScope;
     final List<RadioStation> saved;
     final List<RadioStation> favorites;
 
     RadioStationLists(long generation, List<RadioStation> saved,
             List<RadioStation> favorites) {
+        this(generation, saved, favorites, "");
+    }
+
+    private RadioStationLists(long generation, List<RadioStation> saved,
+            List<RadioStation> favorites, String favoritesScope) {
         this.generation = generation;
+        this.favoritesScope = favoritesScope;
         this.saved = immutableDeduplicated(saved);
         this.favorites = immutableDeduplicated(favorites);
+    }
+
+    record FavoriteChange(String scope, int band, int frequency, boolean add) {
+        String token() { return scope + ":" + band + ":" + frequency + ":" + add; }
+    }
+
+    FavoriteChange favoriteChange(MediaSnapshot snapshot) {
+        if (favoritesScope.isEmpty() || snapshot == null
+                || !snapshot.supports(MediaBridgeContract.CAP_TUNE_RADIO)
+                || MediaSource.selectedId(snapshot.audioSource, snapshot.sources).displayId()
+                        != MediaSource.Id.RADIO) return null;
+        int[] station = RadioStationNavigator.parseMediaId(snapshot.mediaId);
+        if (station == null || station[0] < 1 || station[0] > 2
+                || RadioBandScale.fromMediaId(snapshot.mediaId) == null) return null;
+        int band = station[0];
+        int frequency = RadioStationNavigator.normalizedFrequency(station[1]);
+        boolean saved = favorites.stream().anyMatch(favorite -> favorite.band == band
+                && RadioStationNavigator.normalizedFrequency(favorite.frequencyKHz) == frequency);
+        return new FavoriteChange(favoritesScope, band, station[1], !saved);
     }
 
     List<RadioStation> navigationStations(boolean favoritesOnly) {
@@ -34,7 +60,8 @@ final class RadioStationLists {
         return new RadioStationLists(
                 bundle.getLong(MediaBridgeContract.K_GENERATION),
                 parse(bundle, MediaBridgeContract.K_RADIO_SAVED_STATIONS),
-                parse(bundle, MediaBridgeContract.K_RADIO_FAVORITE_STATIONS));
+                parse(bundle, MediaBridgeContract.K_RADIO_FAVORITE_STATIONS),
+                bundle.getString(MediaBridgeContract.K_RADIO_FAVORITES_SCOPE, ""));
     }
 
     private static List<RadioStation> parse(Bundle bundle, String key) {

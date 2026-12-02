@@ -154,6 +154,7 @@ public final class MainActivity extends ScaledActivity {
     private Switch autoStart;
     private Switch radioSavedNavigation;
     private Switch radioFavoritesNavigation;
+    private RadioGroup radioFavoritesSource;
     private Switch dragHandleVisible;
     private Switch statusBarMedia;
     private Switch cardOpensPlayer;
@@ -1618,6 +1619,25 @@ public final class MainActivity extends ScaledActivity {
     }
 
     private void buildRadioTab(LinearLayout page) {
+        LinearLayout favoritesSourceCard = card();
+        favoritesSourceCard.addView(text("Источник избранного", 20, Ui.PRIMARY, Typeface.BOLD));
+        radioFavoritesSource = new RadioGroup(this);
+        for (String label : List.of("Штатное радио", "Своё для каждого города")) {
+            RadioButton option = new RadioButton(this);
+            option.setId(View.generateViewId());
+            option.setText(label);
+            option.setTextColor(Ui.PRIMARY);
+            radioFavoritesSource.addView(option);
+        }
+        favoritesSourceCard.addView(radioFavoritesSource, fullWrap());
+        page.addView(favoritesSourceCard);
+        radioFavoritesSource.setOnCheckedChangeListener((group, checkedId) -> {
+            boolean cityFavorites = checkedId == group.getChildAt(1).getId();
+            if (cityFavorites == prefs.getBoolean(Prefs.KEY_RADIO_CITY_FAVORITES, false)) return;
+            prefs.putBoolean(Prefs.KEY_RADIO_CITY_FAVORITES, cityFavorites);
+            refreshOverlayIfRunning();
+        });
+
         LinearLayout navigationCard = card();
         navigationCard.addView(text("Переключение станций", 20, Ui.PRIMARY, Typeface.BOLD));
         radioSavedNavigation = new Switch(this);
@@ -1933,6 +1953,8 @@ public final class MainActivity extends ScaledActivity {
         autoStart.setChecked(prefs.getBoolean(Prefs.KEY_AUTO_START, false));
         radioSavedNavigation.setChecked(
                 prefs.getBoolean(Prefs.KEY_RADIO_SAVED_NAVIGATION, false));
+        radioFavoritesSource.check(radioFavoritesSource.getChildAt(
+                prefs.getBoolean(Prefs.KEY_RADIO_CITY_FAVORITES, false) ? 1 : 0).getId());
         radioFavoritesNavigation.setChecked(
                 prefs.getBoolean(Prefs.KEY_RADIO_FAVORITES_NAVIGATION, false));
         updateRadioNavigationControls();

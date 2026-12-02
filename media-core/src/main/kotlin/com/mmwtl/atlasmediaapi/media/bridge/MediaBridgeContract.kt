@@ -40,6 +40,7 @@ object MediaBridgeContract {
         const val MANAGE_RADIO_CATALOG = 16
         /** Writes the cities of one pack as JSON into [Key.FILE_DESCRIPTOR]. */
         const val GET_RADIO_PACK_CITIES = 17
+        const val SET_RADIO_FAVORITE = 18
     }
 
     object ServerMessage {
@@ -60,6 +61,7 @@ object MediaBridgeContract {
         const val RADIO_CATALOG_IMPORTED = 115
         const val RADIO_CATALOG_MANAGED = 116
         const val RADIO_PACK_CITIES = 117
+        const val RADIO_FAVORITES_SCOPE_CHANGED = 118
     }
 
     object Key {
@@ -107,6 +109,8 @@ object MediaBridgeContract {
         const val CUSTOM_ACTION_ICON = "customActionIcon"
         const val CUSTOM_ACTION_PACKAGE = "customActionPackage"
 
+        const val RADIO_CITY_FAVORITES = "radioCityFavorites"
+        const val RADIO_FAVORITES_SCOPE = "radioFavoritesScope"
         const val RADIO_SAVED_STATIONS = "radioSavedStations"
         const val RADIO_FAVORITE_STATIONS = "radioFavoriteStations"
         const val RADIO_STATION_ID = "radioStationId"

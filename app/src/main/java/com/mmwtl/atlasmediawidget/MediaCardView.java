@@ -43,6 +43,7 @@ final class MediaCardView extends FrameLayout {
         void onOpenSource();
         void onRadioStationsRequested();
         void onRadioStation(RadioStation station);
+        default void onRadioFavorite(RadioStationLists.FavoriteChange change) {}
         void onRadioArtworkRequested(RadioStation station);
         void onCustomAction(String action);
         /** Shares one live-stream clock between redraws; null gives the card its own. */
@@ -96,6 +97,9 @@ final class MediaCardView extends FrameLayout {
     private final TransportButton playPause;
     private final TransportButton next;
     private final LinearLayout favoritesButton;
+    private final ImageView radioHeart;
+    private RadioStationLists.FavoriteChange radioFavoriteChange;
+    private RadioStationLists stationLists = RadioStationLists.EMPTY;
     private final LinearLayout customActionsRow;
     private final List<MediaCustomAction> shownCustomActions = new ArrayList<>();
     private final int customActionSlotWidth;
@@ -402,6 +406,17 @@ final class MediaCardView extends FrameLayout {
                 0, LayoutParams.WRAP_CONTENT, 1f);
         textColumnParams.leftMargin = d(15);
         metadata.addView(textColumn, textColumnParams);
+        radioHeart = new ImageView(context);
+        radioHeart.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        radioHeart.setPadding(d(8), d(8), d(8), d(8));
+        radioHeart.setVisibility(GONE);
+        radioHeart.setFocusable(true);
+        radioHeart.setOnClickListener(v -> {
+            if (radioFavoriteChange != null) listener.onRadioFavorite(radioFavoriteChange);
+        });
+        LinearLayout.LayoutParams heartParams = new LinearLayout.LayoutParams(d(40), d(40));
+        heartParams.gravity = Gravity.CENTER_VERTICAL;
+        metadata.addView(radioHeart, heartParams);
         addView(metadata);
 
         progressRow = new LinearLayout(context);
@@ -555,6 +570,7 @@ final class MediaCardView extends FrameLayout {
             case "NEXT" -> next;
             case "sources" -> sourcePill;
             case "favorites" -> favoritesButton;
+            case "radio_heart" -> radioHeart;
             case "seek" -> progressRow;
             case "seek_bar" -> progress;
             case "elapsed" -> elapsed;
@@ -753,6 +769,7 @@ final class MediaCardView extends FrameLayout {
                 ? MediaBridgeContract.CAP_TUNE_RADIO : MediaBridgeContract.CAP_NEXT));
         favoritesButton.setVisibility(activeSource.displayId() == MediaSource.Id.RADIO
                 ? VISIBLE : GONE);
+        updateRadioHeart();
         favoritesButton.setEnabled(value.supports(MediaBridgeContract.CAP_TUNE_RADIO));
         favoritesButton.setAlpha((favoritesButton.isEnabled() ? 1f : 0.45f) * contentAlpha);
         renderCustomActions(activeSource.displayId() == MediaSource.Id.RADIO
@@ -777,6 +794,7 @@ final class MediaCardView extends FrameLayout {
     void renderDisconnected(String detail) {
         clearPendingSeek();
         snapshot = null;
+        updateRadioHeart();
         activeSource = MediaSource.Id.UNKNOWN;
         favoritesButton.setVisibility(GONE);
         renderCustomActions(List.of());
@@ -809,8 +827,24 @@ final class MediaCardView extends FrameLayout {
         tick(SystemClock.elapsedRealtime());
     }
 
+    RadioStationLists.FavoriteChange radioFavoriteChange() { return radioFavoriteChange; }
+
+    private void updateRadioHeart() {
+        radioFavoriteChange = stationLists.favoriteChange(snapshot);
+        radioHeart.setVisibility(radioFavoriteChange == null ? GONE : VISIBLE);
+        if (radioFavoriteChange == null) return;
+        boolean add = radioFavoriteChange.add();
+        radioHeart.setImageResource(add ? R.drawable.ic_radio_favorites : R.drawable.ic_heart);
+        radioHeart.setImageTintList(android.content.res.ColorStateList.valueOf(
+                color(add ? R.color.card_text : R.color.card_progress)));
+        radioHeart.setContentDescription(add ? "Добавить станцию в избранное"
+                : "Убрать станцию из избранного");
+    }
+
     void setRadioStations(RadioStationLists lists) {
-        favoriteStations = lists == null ? List.of() : lists.favorites;
+        stationLists = lists == null ? RadioStationLists.EMPTY : lists;
+        updateRadioHeart();
+        favoriteStations = stationLists.favorites;
         Set<String> currentArtworkKeys = new HashSet<>();
         for (RadioStation station : favoriteStations) {
             currentArtworkKeys.add(station.artworkKey());
@@ -825,6 +859,8 @@ final class MediaCardView extends FrameLayout {
     }
 
     void setRadioStationsError(String message) {
+        stationLists = RadioStationLists.EMPTY;
+        updateRadioHeart();
         favoriteStations = List.of();
         radioArtwork.clear();
         failedRadioArtwork.clear();

@@ -43,6 +43,7 @@ final class SettingsBackup {
         AtlasTheme colorThemeNight = AtlasTheme.ATLAS;
         /** Whether card opacity is taken from AtlasLauncher when sync is active. */
         boolean syncOpacity = true;
+        boolean radioCityFavorites;
         /** Tiles of the source chooser, {@link SourceTile#DEFAULT} in files without them. */
         List<SourceTile> sourceTiles = SourceTile.DEFAULT;
         /** One-tone player icons; colour icons in files without the setting. */
@@ -360,6 +361,7 @@ final class SettingsBackup {
                 prefs.playerActionsCount(), prefs.playerActionRules(),
                 prefs.getBoolean(Prefs.KEY_STATUS_BAR_MEDIA, false), prefs.statusBarFormat(),
                 prefs.getBoolean(Prefs.KEY_CARD_OPENS_PLAYER, true), prefs.cardColors());
+        data.radioCityFavorites = prefs.getBoolean(Prefs.KEY_RADIO_CITY_FAVORITES, false);
         data.widgetProfiles = prefs.widgetProfiles();
         data.widgetTheme = prefs.widgetTheme();
         data.themeSyncLauncher = prefs.themeSyncLauncher();
@@ -408,6 +410,7 @@ final class SettingsBackup {
             settings.put("autoStart", data.autoStart);
             settings.put("radioSavedNavigation", data.radioSavedNavigation);
             settings.put("radioFavoritesNavigation", data.radioFavoritesNavigation);
+            settings.put("radioCityFavorites", data.radioCityFavorites);
             settings.put("favoriteColumns", data.favoriteColumns);
             settings.put("favoriteRows", data.favoriteRows);
             settings.put("playerActionsCount", data.playerActionsCount);
@@ -561,6 +564,8 @@ final class SettingsBackup {
                     // Added within schema 15; older files keep the default palettes.
                     new CardColors(decodePalette(settings, false),
                             decodePalette(settings, true)));
+            data.radioCityFavorites = settings.has("radioCityFavorites")
+                    && requireBoolean(settings, "radioCityFavorites", "settings.radioCityFavorites");
             if (version >= 17) data.widgetProfiles = decodeWidgetProfiles(settings);
             // Added within schema 17; older files follow the system mode.
             if (settings.has("widgetTheme")) {
