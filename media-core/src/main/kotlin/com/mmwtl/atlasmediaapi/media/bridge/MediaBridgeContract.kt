@@ -345,7 +345,14 @@ fun Bundle.toMediaCommandRequest(): MediaCommandRequest? {
             val action = getString(MediaBridgeContract.Key.COMMAND_CUSTOM_ACTION)
                 ?.takeIf { it.isNotBlank() && it.length <= MediaBridgeContract.MAX_CUSTOM_ACTION_LENGTH }
                 ?: return null
-            MediaCommandRequest(rawRequestId, command, customAction = action)
+            val playerPackage = if (containsKey(MediaBridgeContract.Key.COMMAND_PLAYER_PACKAGE)) {
+                getString(MediaBridgeContract.Key.COMMAND_PLAYER_PACKAGE)
+                    ?.takeIf(::isPlayerPackageName)
+                    ?: return null
+            } else {
+                null
+            }
+            MediaCommandRequest(rawRequestId, command, customAction = action, playerPackage = playerPackage)
         }
 
         else -> MediaCommandRequest(rawRequestId, command)

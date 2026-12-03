@@ -776,12 +776,7 @@ final class MediaCardView extends FrameLayout {
         } else {
             setStatusPill("Медиасервис недоступен", true);
         }
-        boolean directSavedNavigation = radioSavedNavigation
-                && activeSource.displayId() == MediaSource.Id.RADIO;
-        previous.setEnabled(value.supports(directSavedNavigation
-                ? MediaBridgeContract.CAP_TUNE_RADIO : MediaBridgeContract.CAP_PREVIOUS));
-        next.setEnabled(value.supports(directSavedNavigation
-                ? MediaBridgeContract.CAP_TUNE_RADIO : MediaBridgeContract.CAP_NEXT));
+        renderTrackNavigation(value);
         favoritesButton.setVisibility(activeSource.displayId() == MediaSource.Id.RADIO
                 ? VISIBLE : GONE);
         favoritesButton.setEnabled(value.supports(MediaBridgeContract.CAP_TUNE_RADIO));
@@ -1518,9 +1513,26 @@ final class MediaCardView extends FrameLayout {
         customActionLimit = Math.max(0, Math.min(MAX_CUSTOM_ACTIONS, limit));
         customActionRules = rules == null ? PlayerActionFilter.Rules.NONE : rules;
         if (snapshot == null) return;
+        renderTrackNavigation(snapshot);
         renderCustomActions(activeSource.displayId() == MediaSource.Id.RADIO
                 ? List.of() : snapshot.customActions);
         updateStatusPillPosition();
+    }
+
+    private void renderTrackNavigation(MediaSnapshot value) {
+        boolean radio = activeSource.displayId() == MediaSource.Id.RADIO;
+        if (radio && radioSavedNavigation) {
+            boolean canTune = value.supports(MediaBridgeContract.CAP_TUNE_RADIO);
+            previous.setEnabled(canTune);
+            next.setEnabled(canTune);
+            return;
+        }
+        previous.setEnabled(value.supports(MediaBridgeContract.CAP_PREVIOUS)
+                || (!radio && customActionRules.arrowAction(
+                        PlayerActionFilter.Arrow.PREVIOUS, value) != null));
+        next.setEnabled(value.supports(MediaBridgeContract.CAP_NEXT)
+                || (!radio && customActionRules.arrowAction(
+                        PlayerActionFilter.Arrow.NEXT, value) != null));
     }
 
     /** Slots that fit beside the source pill without covering it. */

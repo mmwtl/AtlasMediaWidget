@@ -200,7 +200,7 @@ data class MediaCommandRequest(
     val autoplay: Boolean = true,
     val radioStation: RadioStationTarget? = null,
     val customAction: String? = null,
-    /** SET_SOURCE to ONLINE only: the player app that should take the source and play. */
+    /** ONLINE player for SET_SOURCE, or the expected session owner for CUSTOM_ACTION. */
     val playerPackage: String? = null,
 )
 

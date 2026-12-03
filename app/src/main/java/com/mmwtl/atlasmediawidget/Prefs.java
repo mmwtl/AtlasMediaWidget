@@ -35,6 +35,8 @@ final class Prefs {
     static final String KEY_HIDDEN_PLAYER_ACTIONS = "hidden_player_actions";
     static final String KEY_PLAYER_ACTION_ORDER = "player_action_order";
     static final String KEY_PLAYER_ACTION_IDS = "player_action_ids";
+    private static final String KEY_PLAYER_ACTION_PREVIOUS = "player_action_previous";
+    private static final String KEY_PLAYER_ACTION_NEXT = "player_action_next";
     static final String KEY_DRAG_HANDLE_VISIBLE = "drag_handle_visible";
     static final String KEY_STATUS_BAR_MEDIA = "status_bar_media";
     static final String KEY_CARD_OPENS_PLAYER = "card_opens_player";
@@ -620,12 +622,14 @@ final class Prefs {
                 clamp(count, MIN_PLAYER_ACTIONS, MAX_PLAYER_ACTIONS)).apply();
     }
 
-    /** Per-player hidden buttons, their order and the ids the player published at the time. */
+    /** Per-player visibility, order and transport button assignments. */
     PlayerActionFilter.Rules playerActionRules() {
         return new PlayerActionFilter.Rules(
                 PlayerActionFilter.decode(getString(KEY_HIDDEN_PLAYER_ACTIONS, null)),
                 PlayerActionFilter.decode(getString(KEY_PLAYER_ACTION_ORDER, null)),
-                PlayerActionFilter.decode(getString(KEY_PLAYER_ACTION_IDS, null)));
+                PlayerActionFilter.decode(getString(KEY_PLAYER_ACTION_IDS, null)),
+                PlayerActionFilter.decode(getString(KEY_PLAYER_ACTION_PREVIOUS, null), 1),
+                PlayerActionFilter.decode(getString(KEY_PLAYER_ACTION_NEXT, null), 1));
     }
 
     /**
@@ -634,16 +638,39 @@ final class Prefs {
      */
     void putPlayerActionRules(String packageName, List<String> published, List<String> hidden,
             List<String> order) {
+        savePlayerActionRules(packageName, published, hidden, order, false);
+    }
+
+    void resetPlayerActions(String packageName) {
+        savePlayerActionRules(packageName, List.of(), List.of(), List.of(), true);
+    }
+
+    void putPlayerArrow(PlayerActionFilter.Arrow arrow, String packageName, String id) {
+        String key = arrow == PlayerActionFilter.Arrow.PREVIOUS
+                ? KEY_PLAYER_ACTION_PREVIOUS : KEY_PLAYER_ACTION_NEXT;
+        Map<String, List<String>> bindings = PlayerActionFilter.decode(getString(key, null), 1);
+        edit().putString(key, PlayerActionFilter.encode(withPlayer(bindings, packageName,
+                id.isEmpty() ? null : List.of(id)))).apply();
+    }
+
+    private void savePlayerActionRules(String packageName, List<String> published,
+            List<String> hidden, List<String> order, boolean resetArrows) {
         PlayerActionFilter.Rules rules = playerActionRules();
         boolean configured = !hidden.isEmpty() || !order.equals(published);
-        edit()
+        SharedPreferences.Editor editor = edit()
                 .putString(KEY_HIDDEN_PLAYER_ACTIONS, PlayerActionFilter.encode(
                         withPlayer(rules.hidden, packageName, configured ? hidden : null)))
                 .putString(KEY_PLAYER_ACTION_ORDER, PlayerActionFilter.encode(
                         withPlayer(rules.order, packageName, configured ? order : null)))
                 .putString(KEY_PLAYER_ACTION_IDS, PlayerActionFilter.encode(
-                        withPlayer(rules.published, packageName, configured ? published : null)))
-                .apply();
+                        withPlayer(rules.published, packageName, configured ? published : null)));
+        if (resetArrows) {
+            editor.putString(KEY_PLAYER_ACTION_PREVIOUS, PlayerActionFilter.encode(
+                    withPlayer(rules.previous, packageName, null)));
+            editor.putString(KEY_PLAYER_ACTION_NEXT, PlayerActionFilter.encode(
+                    withPlayer(rules.next, packageName, null)));
+        }
+        editor.apply();
     }
 
     private static Map<String, List<String>> withPlayer(Map<String, List<String>> current,
@@ -1162,6 +1189,10 @@ final class Prefs {
                         PlayerActionFilter.encode(data.playerActionRules.order))
                 .putString(KEY_PLAYER_ACTION_IDS,
                         PlayerActionFilter.encode(data.playerActionRules.published))
+                .putString(KEY_PLAYER_ACTION_PREVIOUS,
+                        PlayerActionFilter.encode(data.playerActionRules.previous))
+                .putString(KEY_PLAYER_ACTION_NEXT,
+                        PlayerActionFilter.encode(data.playerActionRules.next))
                 .putBoolean(KEY_DRAG_HANDLE_VISIBLE, data.dragHandleVisible)
                 .putBoolean(KEY_STATUS_BAR_MEDIA, data.statusBarMedia)
                 .putBoolean(KEY_CARD_OPENS_PLAYER, data.cardOpensPlayer)

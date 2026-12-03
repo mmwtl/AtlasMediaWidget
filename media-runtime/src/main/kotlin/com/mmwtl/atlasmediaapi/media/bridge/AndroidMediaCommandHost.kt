@@ -833,12 +833,15 @@ class AndroidMediaCommandHost(
         }
     }
 
-    override suspend fun sendCustomAction(action: String): Boolean {
+    override suspend fun sendCustomAction(action: String, playerPackage: String?): Boolean {
+        val displayedPackage = displayedMediaPackage()
+        if (playerPackage != null && playerPackage != displayedPackage) return false
         onUserAction?.invoke()
         val publishers = sessionObserver.getActiveControllers().filter { controller ->
-            controller.playbackState?.customActions.orEmpty().any { it.action == action }
+            (playerPackage == null || controller.packageName == playerPackage) &&
+                controller.playbackState?.customActions.orEmpty().any { it.action == action }
         }
-        val controller = publishers.firstOrNull { it.packageName == displayedMediaPackage() }
+        val controller = publishers.firstOrNull { it.packageName == displayedPackage }
             ?: publishers.firstOrNull { it.packageName == currentMediaPackage() }
             ?: publishers.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
             ?: publishers.firstOrNull()

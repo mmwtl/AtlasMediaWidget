@@ -44,7 +44,7 @@ interface MediaCommandHost {
     suspend fun selectPlayer(packageName: String, autoplay: Boolean): Boolean = false
     suspend fun tuneRadio(target: RadioStationTarget, autoplay: Boolean): Boolean = false
     /** Sends a player-defined action to the session that currently publishes it. */
-    suspend fun sendCustomAction(action: String): Boolean = false
+    suspend fun sendCustomAction(action: String, playerPackage: String?): Boolean = false
 }
 
 /** Standalone command arbitration for Media Bridge IPC requests. */
@@ -82,7 +82,7 @@ class MediaCommandRouter(private val host: MediaCommandHost) {
         if (request.command == MediaCommand.CUSTOM_ACTION) {
             val action = request.customAction
                 ?: return result(MediaBridgeContract.Status.INVALID_REQUEST)
-            return if (host.sendCustomAction(action)) {
+            return if (host.sendCustomAction(action, request.playerPackage)) {
                 result(MediaBridgeContract.Status.OK)
             } else {
                 result(MediaBridgeContract.Status.NOT_SUPPORTED, "no session publishes this action")

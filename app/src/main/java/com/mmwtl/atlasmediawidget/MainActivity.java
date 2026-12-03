@@ -4482,8 +4482,7 @@ public final class MainActivity extends ScaledActivity {
         playerActionsReset.setOnClickListener(v -> {
             MediaSnapshot snapshot = playerActionsSnapshot;
             if (snapshot == null || snapshot.ownerPackage.isBlank()) return;
-            List<String> ids = actionIds(snapshot.customActions);
-            prefs.putPlayerActionRules(snapshot.ownerPackage, ids, List.of(), ids);
+            prefs.resetPlayerActions(snapshot.ownerPackage);
             refreshPlayerActionChoices(true);
             refreshOverlayIfRunning();
         });
@@ -4503,14 +4502,18 @@ public final class MainActivity extends ScaledActivity {
         if (playerActionsList == null) return;
         MediaSnapshot snapshot = playerActionsSnapshot;
         List<MediaCustomAction> actions = snapshot == null ? List.of() : snapshot.customActions;
-        String owner = actions.isEmpty() ? "" : snapshot.ownerPackage;
+        String owner = snapshot == null ? "" : snapshot.ownerPackage;
         PlayerActionFilter.Rules rules = prefs.playerActionRules();
+        String previousId = rules.arrowId(PlayerActionFilter.Arrow.PREVIOUS, owner);
+        String nextId = rules.arrowId(PlayerActionFilter.Arrow.NEXT, owner);
         List<MediaCustomAction> arranged = rules.arrange(actions);
         List<MediaCustomAction> hidden = rules.hiddenOf(actions);
         int limit = prefs.playerActionsCount();
         List<Object> key = new ArrayList<>();
         key.add(owner);
         key.add(limit);
+        key.add(previousId);
+        key.add(nextId);
         for (MediaCustomAction action : arranged) {
             key.add(List.of(action.action, action.label(), action.iconResId,
                     hidden.contains(action)));
@@ -4519,7 +4522,7 @@ public final class MainActivity extends ScaledActivity {
         playerActionsKey = key;
         playerActionsList.removeAllViews();
         playerActionsReset.setVisibility(rules.configured(owner) ? View.VISIBLE : View.GONE);
-        if (actions.isEmpty()) {
+        if (actions.isEmpty() && previousId.isEmpty() && nextId.isEmpty()) {
             playerActionsPlayer.setText("Настройка кнопок");
             playerActionsList.addView(playerActionsNote(snapshot == null
                     || snapshot.ownerPackage.isBlank()
@@ -4529,15 +4532,20 @@ public final class MainActivity extends ScaledActivity {
             return;
         }
         playerActionsPlayer.setText(snapshot.ownerApp.isBlank() ? owner : snapshot.ownerApp);
+        addPlayerArrow(owner, actions, PlayerActionFilter.Arrow.PREVIOUS, previousId, "Назад");
+        addPlayerArrow(owner, actions, PlayerActionFilter.Arrow.NEXT, nextId, "Вперёд");
+        if (actions.isEmpty()) return;
         List<MediaCustomAction> shown = rules.choose(actions, limit);
         int iconSize = Ui.dp(this, 24);
         for (int position = 0; position < arranged.size(); position++) {
             MediaCustomAction action = arranged.get(position);
             boolean visible = !hidden.contains(action);
+            boolean assigned = rules.isArrowAction(action);
             LinearLayout row = new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
             CheckBox box = new CheckBox(this);
-            box.setText(visible && !shown.contains(action)
+            box.setText(assigned ? action.label() + " — на стрелке"
+                    : visible && !shown.contains(action)
                     ? action.label() + " — не помещается" : action.label());
             box.setTextSize(15);
             box.setTextColor(visible && shown.contains(action) ? Ui.PRIMARY : Ui.SECONDARY);
@@ -4550,7 +4558,8 @@ public final class MainActivity extends ScaledActivity {
                 icon.setTint(visible ? Ui.PRIMARY : Ui.SECONDARY);
                 box.setCompoundDrawablesRelative(icon, null, null, null);
             }
-            box.setChecked(visible);
+            box.setChecked(visible && !assigned);
+            box.setEnabled(!assigned);
             box.setOnCheckedChangeListener((button, checked) -> {
                 if (!button.isPressed()) return;
                 List<MediaCustomAction> nextHidden = new ArrayList<>(hidden);
@@ -4571,6 +4580,57 @@ public final class MainActivity extends ScaledActivity {
                 "Снятая галочка скрывает кнопку у этого плеера. Чтобы изменить порядок, "
                         + "перетащите строку за «≡». Новые кнопки плеера показываются в конце, "
                         + "пока их не скрыть."));
+    }
+
+    private void addPlayerArrow(String owner, List<MediaCustomAction> actions,
+            PlayerActionFilter.Arrow arrow, String savedId, String label) {
+        List<String> ids = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        ids.add("");
+        labels.add("Стандартная команда");
+        for (MediaCustomAction action : actions) {
+            if (ids.contains(action.action)) continue;
+            ids.add(action.action);
+            labels.add(action.label());
+        }
+        if (!ids.contains(savedId)) {
+            ids.add(savedId);
+            labels.add("Действие сейчас недоступно");
+        }
+        Spinner chooser = new Spinner(this);
+        chooser.setContentDescription(label);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        chooser.setAdapter(adapter);
+        chooser.setSelection(ids.indexOf(savedId), false);
+        chooser.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view,
+                    int position, long id) {
+                String selected = ids.get(position);
+                MediaSnapshot current = playerActionsSnapshot;
+                if (selected.equals(savedId) || current == null
+                        || !owner.equals(current.ownerPackage)
+                        || (!selected.isEmpty() && current.customAction(selected) == null)) return;
+                prefs.putPlayerArrow(arrow, owner, selected);
+                refreshPlayerActionChoices(true);
+                refreshOverlayIfRunning();
+            }
+
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = text(label, 15, Ui.PRIMARY, Typeface.NORMAL);
+        row.addView(name, new LinearLayout.LayoutParams(Ui.dp(this, 80),
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        FrameLayout field = dropdownField(chooser);
+        chooser.setMinimumHeight(Ui.dp(this, 48));
+        row.addView(field, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams rowParams = fullWrap();
+        rowParams.topMargin = Ui.dp(this, 6);
+        playerActionsList.addView(row, rowParams);
     }
 
     /**

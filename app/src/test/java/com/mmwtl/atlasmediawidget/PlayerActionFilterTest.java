@@ -1,6 +1,7 @@
 package com.mmwtl.atlasmediawidget;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -108,6 +109,36 @@ public final class PlayerActionFilterTest {
         assertTrue("nothing hidden in player order clears the player",
                 !prefs.playerActionRules().configured("com.aimp.player"));
         assertTrue(prefs.playerActionRules().configured("ru.yandex.music"));
+    }
+
+    @Test public void assignedActionsFollowTheOwnersExactIdAndDoNotTakeExtraSlots() {
+        Prefs prefs = new Prefs(org.robolectric.RuntimeEnvironment.getApplication());
+        String player = "com.aimp.player";
+        var next = PlayerActionFilter.Arrow.NEXT;
+        var previous = PlayerActionFilter.Arrow.PREVIOUS;
+        prefs.putPlayerArrow(previous, player, "prevGroup");
+        prefs.putPlayerArrow(next, player, "nextGroup");
+        prefs.putPlayerArrow(next, "ru.mts.music.android", "mts.music.action.next");
+        var rules = prefs.playerActionRules();
+
+        assertEquals(List.of("repeat", "toggleLiked", "shuffle"), ids(rules.choose(AIMP, 3)));
+        assertEquals("nextGroup", rules.arrowAction(next, playerSnapshot(player, AIMP)).action);
+        assertNull(rules.arrowAction(next, playerSnapshot(player, List.of(action("changedId")))));
+        assertNull(rules.arrowAction(next, playerSnapshot("ru.mts.music.android", AIMP)));
+        assertTrue(rules.configured(player));
+
+        prefs.resetPlayerActions(player);
+        var reset = prefs.playerActionRules();
+        assertEquals("", reset.arrowId(previous, player));
+        assertEquals("", reset.arrowId(next, player));
+        assertEquals("mts.music.action.next", reset.arrowId(next, "ru.mts.music.android"));
+        assertEquals(List.of("repeat", "prevGroup"), ids(reset.choose(AIMP, 2)));
+    }
+
+    private static MediaSnapshot playerSnapshot(String owner, List<MediaCustomAction> actions) {
+        return new MediaSnapshot(1, 1, 0, true, 0, "", MediaSource.Id.ONLINE, "",
+                List.of(), owner, "", "track", "Track", "", "", 1000, 0, 0, 1f,
+                MediaSnapshot.STATE_PLAYING, 0, "", 0, 0, "", 0, actions);
     }
 
     @Test public void draggedRowLandsOnTheNearestPositionWithinTheList() {

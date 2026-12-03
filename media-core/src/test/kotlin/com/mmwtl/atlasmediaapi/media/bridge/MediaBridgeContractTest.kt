@@ -128,6 +128,13 @@ class MediaBridgeContractTest {
         assertNotNull(request)
         assertEquals(MediaCommand.CUSTOM_ACTION, request!!.command)
         assertEquals("com.player.LIKE", request.customAction)
+        assertNull(request.playerPackage)
+
+        bundle.putString(MediaBridgeContract.Key.COMMAND_PLAYER_PACKAGE, "com.player")
+        assertEquals("com.player", bundle.toMediaCommandRequest()?.playerPackage)
+        bundle.putString(MediaBridgeContract.Key.COMMAND_PLAYER_PACKAGE, "invalid package")
+        assertNull(bundle.toMediaCommandRequest())
+        bundle.remove(MediaBridgeContract.Key.COMMAND_PLAYER_PACKAGE)
 
         bundle.remove(MediaBridgeContract.Key.COMMAND_CUSTOM_ACTION)
         assertNull(bundle.toMediaCommandRequest())

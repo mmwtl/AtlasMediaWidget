@@ -602,6 +602,30 @@ public final class SettingsBackupTest {
         assertTrue(SettingsBackup.decode(root.toString()).playerActionRules.hidden.isEmpty());
     }
 
+    @Test public void playerArrowBindingsRoundTripAndDefaultToStandard() throws Exception {
+        SettingsBackup.Data base = data(15, CardStyle.COMPACT, null, null);
+        JSONObject root = new JSONObject(SettingsBackup.encode(base, "test"));
+        JSONObject settings = root.getJSONObject("settings");
+        String player = "ru.mts.music.android";
+        settings.put("playerActionPrevious", new JSONObject().put(player,
+                new org.json.JSONArray().put("mts.music.action.prev")));
+        settings.put("playerActionNext", new JSONObject().put(player,
+                new org.json.JSONArray().put("mts.music.action.next")));
+        var restored = SettingsBackup.decode(root.toString());
+        var rules = SettingsBackup.decode(SettingsBackup.encode(restored, "test")).playerActionRules;
+        assertEquals("mts.music.action.prev",
+                rules.arrowId(PlayerActionFilter.Arrow.PREVIOUS, player));
+        assertEquals("mts.music.action.next",
+                rules.arrowId(PlayerActionFilter.Arrow.NEXT, player));
+
+        settings.remove("playerActionNext");
+        var legacy = SettingsBackup.decode(root.toString());
+        assertEquals("", legacy.playerActionRules.arrowId(PlayerActionFilter.Arrow.NEXT, player));
+        settings.put("playerActionNext", new JSONObject().put(player,
+                new org.json.JSONArray().put("first").put("second")));
+        assertThrows(IOException.class, () -> SettingsBackup.decode(root.toString()));
+    }
+
     @Test public void cardOpensPlayerRoundTripsAndDefaultsToOn() throws Exception {
         SettingsBackup.Data base = data(15, CardStyle.COMPACT, null, null);
         assertTrue(base.cardOpensPlayer);

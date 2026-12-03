@@ -492,13 +492,19 @@ public final class OverlayService extends Service
     private String supportedTransportCommand(String command, MediaSnapshot snapshot) {
         if ("PLAY_PAUSE".equals(command)) command = PlayPauseActionPolicy.command(
                 snapshot.audioSource, snapshot.isPlaying(), snapshot.capabilities);
+        PlayerActionFilter.Arrow arrow = PlayerActionFilter.Arrow.forCommand(command);
+        if (arrow != null) {
+            boolean radio = visibleSource() == MediaSource.Id.RADIO;
+            long capability = radio && prefs.getBoolean(Prefs.KEY_RADIO_SAVED_NAVIGATION, false)
+                    ? MediaBridgeContract.CAP_TUNE_RADIO : arrow.capability;
+            return snapshot.supports(capability)
+                    || (!radio && prefs.playerActionRules().arrowAction(arrow, snapshot) != null)
+                    ? command : null;
+        }
         long capability = switch (command) {
             case "PLAY" -> MediaBridgeContract.CAP_PLAY;
             case "PAUSE" -> MediaBridgeContract.CAP_PAUSE;
             case "TOGGLE" -> MediaBridgeContract.CAP_TOGGLE;
-            case "PREVIOUS", "NEXT" -> prefs.getBoolean(Prefs.KEY_RADIO_SAVED_NAVIGATION, false)
-                    && visibleSource() == MediaSource.Id.RADIO ? MediaBridgeContract.CAP_TUNE_RADIO
-                    : "NEXT".equals(command) ? MediaBridgeContract.CAP_NEXT : MediaBridgeContract.CAP_PREVIOUS;
             default -> 0L;
         };
         return capability != 0 && snapshot.supports(capability) ? command : null;
@@ -1015,9 +1021,10 @@ public final class OverlayService extends Service
     }
 
     @Override public void onCommand(String command) {
-        if (prefs.getBoolean(Prefs.KEY_RADIO_SAVED_NAVIGATION, false)
-                && visibleSource() == MediaSource.Id.RADIO
-                && ("PREVIOUS".equals(command) || "NEXT".equals(command))) {
+        PlayerActionFilter.Arrow arrow = PlayerActionFilter.Arrow.forCommand(command);
+        MediaSource.Id source = visibleSource();
+        if (arrow != null && source == MediaSource.Id.RADIO
+                && prefs.getBoolean(Prefs.KEY_RADIO_SAVED_NAVIGATION, false)) {
             MediaSnapshot visible = reducer.visibleSnapshot(SystemClock.elapsedRealtime());
             List<RadioStation> navigationStations = radioNavigationStations();
             RadioStation target = RadioStationNavigator.adjacent(
@@ -1036,6 +1043,16 @@ public final class OverlayService extends Service
             }
             tuneRadio(target);
             return;
+        }
+        if (arrow != null && source != MediaSource.Id.RADIO) {
+            MediaSnapshot visible = reducer.visibleSnapshot(SystemClock.elapsedRealtime());
+            if (visible == null) return;
+            MediaCustomAction bound = prefs.playerActionRules().arrowAction(arrow, visible);
+            if (bound != null) {
+                beginTransportReconciliation();
+                sendCustomAction(bound, bound.ownerPackage);
+                return;
+            }
         }
         beginTransportReconciliation();
         String requestId = bridge.sendCommand(command);
@@ -1106,11 +1123,15 @@ public final class OverlayService extends Service
 
     @Override public void onCustomAction(String action) {
         MediaSnapshot visible = reducer.visibleSnapshot(SystemClock.elapsedRealtime());
-        if (visible == null || visible.customAction(action) == null) return;
-        String requestId = bridge.sendCustomAction(action);
+        MediaCustomAction customAction = visible == null ? null : visible.customAction(action);
+        if (customAction != null) sendCustomAction(customAction, null);
+    }
+
+    private void sendCustomAction(MediaCustomAction action, String expectedPackage) {
+        String requestId = bridge.sendCustomAction(action.action, expectedPackage);
         latestCommandRequestId = requestId;
         AppLog.info("Sending media command request=" + requestId + " command=CUSTOM_ACTION"
-                + " action=" + action + " owner=" + visible.ownerPackage);
+                + " action=" + action.action + " owner=" + action.ownerPackage);
     }
 
     @Override public LiveListeningClock liveClock() { return liveClock; }

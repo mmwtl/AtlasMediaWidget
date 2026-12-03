@@ -420,6 +420,10 @@ final class SettingsBackup {
                     PlayerActionFilter.toJson(data.playerActionRules.order));
             settings.put("playerActionIds",
                     PlayerActionFilter.toJson(data.playerActionRules.published));
+            settings.put("playerActionPrevious",
+                    PlayerActionFilter.toJson(data.playerActionRules.previous));
+            settings.put("playerActionNext",
+                    PlayerActionFilter.toJson(data.playerActionRules.next));
             settings.put("dragHandleVisible", data.dragHandleVisible);
             settings.put("statusBarMedia", data.statusBarMedia);
             settings.put("statusBarFormat", data.statusBarFormat.preferenceValue);
@@ -552,7 +556,9 @@ final class SettingsBackup {
                             settings.has("playerActionOrder")
                                     ? playerActionLists(settings, "playerActionOrder") : Map.of(),
                             settings.has("playerActionIds")
-                                    ? playerActionLists(settings, "playerActionIds") : Map.of()),
+                                    ? playerActionLists(settings, "playerActionIds") : Map.of(),
+                            optionalArrowActions(settings, "playerActionPrevious"),
+                            optionalArrowActions(settings, "playerActionNext")),
                     // Added within schema 14; older files leave the status bar output off.
                     settings.has("statusBarMedia") && requireBoolean(settings, "statusBarMedia",
                             "settings.statusBarMedia"),
@@ -667,9 +673,19 @@ final class SettingsBackup {
 
     private static Map<String, List<String>> playerActionLists(JSONObject settings, String key)
             throws IOException {
+        return playerActionLists(settings, key, PlayerActionFilter.MAX_ACTIONS_PER_PLAYER);
+    }
+
+    private static Map<String, List<String>> optionalArrowActions(JSONObject settings, String key)
+            throws IOException {
+        return settings.has(key) ? playerActionLists(settings, key, 1) : Map.of();
+    }
+
+    private static Map<String, List<String>> playerActionLists(JSONObject settings, String key,
+            int maxActions) throws IOException {
         JSONObject value = requireObject(settings, key, "settings." + key);
         try {
-            return PlayerActionFilter.fromJson(value, true);
+            return PlayerActionFilter.fromJson(value, true, maxActions);
         } catch (JSONException error) {
             throw invalid("Недопустимое поле settings." + key, error);
         }

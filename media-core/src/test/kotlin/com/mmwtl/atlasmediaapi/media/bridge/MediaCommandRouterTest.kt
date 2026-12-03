@@ -39,7 +39,7 @@ class MediaCommandRouterTest {
         var selectedSource: BridgeAudioSource? = null
         var tunedStation: RadioStationTarget? = null
         var tuneAutoplay: Boolean? = null
-        var customActions = mutableListOf<String>()
+        var customActions = mutableListOf<Pair<String, String?>>()
         var customActionResult = true
         var selectedPlayer: Pair<String, Boolean>? = null
 
@@ -89,8 +89,8 @@ class MediaCommandRouterTest {
             return sourceResult
         }
 
-        override suspend fun sendCustomAction(action: String): Boolean {
-            customActions += action
+        override suspend fun sendCustomAction(action: String, playerPackage: String?): Boolean {
+            customActions += action to playerPackage
             return customActionResult
         }
     }
@@ -487,10 +487,13 @@ class MediaCommandRouterTest {
         val router = MediaCommandRouter(host)
 
         val sent = router.execute(
-            MediaCommandRequest("req", MediaCommand.CUSTOM_ACTION, customAction = "LIKE"),
+            MediaCommandRequest(
+                "req", MediaCommand.CUSTOM_ACTION,
+                customAction = "NEXT_TRACK", playerPackage = "com.example.player",
+            ),
         )
         assertEquals(MediaBridgeContract.Status.OK, sent.status)
-        assertEquals(listOf("LIKE"), host.customActions)
+        assertEquals(listOf("NEXT_TRACK" to "com.example.player"), host.customActions)
         assertTrue(session.calls.isEmpty())
 
         host.customActionResult = false

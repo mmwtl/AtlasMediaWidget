@@ -309,11 +309,14 @@ final class MediaBridgeClient {
         return requestId;
     }
 
-    String sendCustomAction(String action) {
+    String sendCustomAction(String action, String playerPackage) {
         String requestId = requestId("command");
         Bundle extra = new Bundle();
         extra.putString(MediaBridgeContract.K_COMMAND, "CUSTOM_ACTION");
         extra.putString(MediaBridgeContract.K_COMMAND_CUSTOM_ACTION, action);
+        if (playerPackage != null) {
+            extra.putString(MediaBridgeContract.K_COMMAND_PLAYER_PACKAGE, playerPackage);
+        }
         sendSimple(MediaBridgeContract.COMMAND, requestId, extra);
         return requestId;
     }
