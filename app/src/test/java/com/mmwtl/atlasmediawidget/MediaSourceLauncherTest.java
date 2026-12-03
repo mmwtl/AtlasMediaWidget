@@ -2,6 +2,7 @@ package com.mmwtl.atlasmediawidget;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -48,6 +49,22 @@ public class MediaSourceLauncherTest {
         assertFalse(MediaSourceLauncher.needsConfiguredPlayer(snapshot("com.example.owner")));
     }
 
+    @Test
+    public void carPlayRequestsNowPlayingFromService() {
+        Application app = RuntimeEnvironment.getApplication();
+        String ownerPackage = "com.autolink.carplay.app";
+        installLauncherActivity(app, ownerPackage);
+
+        assertTrue(new MediaSourceLauncher(app).open(snapshot(MediaSource.Id.CPAA, ownerPackage), ""));
+
+        Intent request = shadowOf(app).getBroadcastIntents().stream()
+                .filter(intent -> "com.autolink.requestUI".equals(intent.getAction()))
+                .findFirst().orElseThrow();
+        assertEquals("com.autolink.carplay", request.getPackage());
+        assertEquals(2, request.getIntExtra("ui", -1));
+        assertNull(shadowOf(app).getNextStartedActivity());
+    }
+
     private static void installLauncherActivity(Application app, String packageName) {
         ComponentName component = new ComponentName(packageName, packageName + ".Main");
         var packageManager = shadowOf(app.getPackageManager());
@@ -58,8 +75,12 @@ public class MediaSourceLauncherTest {
     }
 
     private static MediaSnapshot snapshot(String ownerPackage) {
+        return snapshot(MediaSource.Id.ONLINE, ownerPackage);
+    }
+
+    private static MediaSnapshot snapshot(MediaSource.Id source, String ownerPackage) {
         return new MediaSnapshot(MediaBridgeContract.VERSION, 1, 1, true, 0, "",
-                MediaSource.Id.ONLINE, "", List.of(), ownerPackage, "", "", "", "", "",
+                source, "", List.of(), ownerPackage, "", "", "", "", "",
                 0L, -1L, 0L, 0, PlaybackState.STATE_NONE, 0, "", 0,
                 MediaBridgeContract.CAP_PLAY, "", 0);
     }

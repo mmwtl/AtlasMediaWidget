@@ -6,7 +6,8 @@ import android.content.Intent;
 
 final class MediaSourceLauncher {
     private static final String OEM_MEDIA_PACKAGE = "com.tencent.wecarflow";
-    private static final String CARPLAY_PACKAGE = "com.autolink.carplay.app";
+    private static final String CARPLAY_SERVICE_PACKAGE = "com.autolink.carplay";
+    private static final int CARPLAY_NOW_PLAYING = 2;
     private static final String OEM_JUMP_VIEW = "jumpView";
 
     private final Context context;
@@ -57,8 +58,17 @@ final class MediaSourceLauncher {
             return launchMusicSelector();
         }
         if (source == MediaSource.Id.CPAA) {
-            if (!snapshot.ownerPackage.isBlank() && launchPackage(snapshot.ownerPackage)) return true;
-            return launchPackage(CARPLAY_PACKAGE);
+            // CarPlayService opens the requested screen through the active iPhone session.
+            Intent request = new Intent("com.autolink.requestUI")
+                    .setPackage(CARPLAY_SERVICE_PACKAGE)
+                    .putExtra("ui", CARPLAY_NOW_PLAYING);
+            try {
+                context.sendBroadcast(request);
+                return true; // The service opens the screen asynchronously.
+            } catch (SecurityException error) {
+                AppLog.warn("Cannot request the CarPlay screen", error);
+                return false;
+            }
         }
         if (source == MediaSource.Id.BT || source == MediaSource.Id.RADIO
                 || source == MediaSource.Id.USB) {
