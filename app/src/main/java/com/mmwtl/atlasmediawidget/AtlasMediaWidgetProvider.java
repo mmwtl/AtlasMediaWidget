@@ -53,13 +53,28 @@ public final class AtlasMediaWidgetProvider extends AppWidgetProvider {
                 .equals(info.provider);
     }
 
+    static final String OPTION_RESTORED_FROM_ID = "atlas_restored_from_id";
+
     @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
+        if (ids != null) {
+            Prefs prefs = new Prefs(context);
+            for (int id : ids) restoreReboundProfile(prefs, manager.getAppWidgetOptions(id), id);
+        }
         refresh(context);
     }
 
     @Override public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager,
             int id, Bundle options) {
+        restoreReboundProfile(new Prefs(context), options, id);
         refresh(context);
+    }
+
+    private static void restoreReboundProfile(Prefs prefs, Bundle options, int id) {
+        if (options == null || id == AppWidgetManager.INVALID_APPWIDGET_ID) return;
+        int oldId = options.getInt(OPTION_RESTORED_FROM_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
+        if (oldId != AppWidgetManager.INVALID_APPWIDGET_ID && oldId != id) {
+            prefs.moveProfile(oldId, id);
+        }
     }
 
     @Override public void onRestored(Context context, int[] oldIds, int[] newIds) {
@@ -73,7 +88,7 @@ public final class AtlasMediaWidgetProvider extends AppWidgetProvider {
     @Override public void onDeleted(Context context, int[] ids) {
         Prefs prefs = new Prefs(context);
         prefs.setWidgetsConfigured(ids, false);
-        for (int id : ids) prefs.forWidget(id).removeProfile();
+        for (int id : ids) prefs.forWidget(id).archiveProfile();
         refresh(context);
     }
     @Override public void onDisabled(Context context) { refresh(context); }

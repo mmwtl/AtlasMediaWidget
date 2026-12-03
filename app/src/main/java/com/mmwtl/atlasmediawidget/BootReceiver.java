@@ -1,5 +1,9 @@
 package com.mmwtl.atlasmediawidget;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -7,6 +11,8 @@ import android.os.UserManager;
 import android.provider.Settings;
 
 public final class BootReceiver extends BroadcastReceiver {
+    private static final String RECOVERY_CHANNEL_ID = "atlas_media_widget_recovery";
+    private static final int RECOVERY_NOTIFICATION_ID = 2209;
     @Override public void onReceive(Context context, Intent intent) {
         if (intent == null) return;
         Prefs prefs = new Prefs(context);
@@ -55,14 +61,50 @@ public final class BootReceiver extends BroadcastReceiver {
         }
         if (!AccessibilityWindowState.isEnabled(context)) {
             AppLog.info("Boot start skipped: window accessibility service is disabled");
+            notifyAccessibilityDisabled(context);
             return;
         }
+        clearRecoveryNotification(context);
         try {
             OverlayService.start(context);
         } catch (RuntimeException error) {
             prefs.putBoolean(Prefs.KEY_SERVICE_ENABLED, false);
             AppLog.warn("Boot start failed", error);
         }
+    }
+
+    static void notifyAccessibilityDisabled(Context context) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager == null) return;
+        try {
+            NotificationChannel channel = new NotificationChannel(
+                    RECOVERY_CHANNEL_ID,
+                    context.getString(R.string.app_name),
+                    NotificationManager.IMPORTANCE_DEFAULT
+            );
+            manager.createNotificationChannel(channel);
+            PendingIntent open = PendingIntent.getActivity(
+                    context,
+                    RECOVERY_NOTIFICATION_ID,
+                    new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+            Notification notification = new Notification.Builder(context, RECOVERY_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle(context.getString(R.string.app_name))
+                    .setContentText("Оверлей не запущен: включите службу спецвозможностей")
+                    .setContentIntent(open)
+                    .setAutoCancel(true)
+                    .build();
+            manager.notify(RECOVERY_NOTIFICATION_ID, notification);
+        } catch (RuntimeException error) {
+            AppLog.warn("Cannot post accessibility recovery notification", error);
+        }
+    }
+
+    static void clearRecoveryNotification(Context context) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager != null) manager.cancel(RECOVERY_NOTIFICATION_ID);
     }
 
     private static boolean isUserUnlocked(Context context) {

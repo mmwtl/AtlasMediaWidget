@@ -52,6 +52,7 @@ public final class WindowAccessibilityService extends AccessibilityService {
         prefs = new Prefs(this);
         prefs.observe(displayModeListener);
         applyEventSubscription();
+        BootReceiver.clearRecoveryNotification(this);
         requestWindowRefresh();
         if (BootStartPolicy.shouldStartWhenAccessibilityConnects(
                 prefs.getBoolean(Prefs.KEY_AUTO_START, false),
