@@ -4532,8 +4532,19 @@ public final class MainActivity extends ScaledActivity {
             return;
         }
         playerActionsPlayer.setText(snapshot.ownerApp.isBlank() ? owner : snapshot.ownerApp);
-        addPlayerArrow(owner, actions, PlayerActionFilter.Arrow.PREVIOUS, previousId, "Назад");
-        addPlayerArrow(owner, actions, PlayerActionFilter.Arrow.NEXT, nextId, "Вперёд");
+        LinearLayout arrows = new LinearLayout(this);
+        arrows.setBaselineAligned(false);
+        var previousParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        previousParams.setMarginEnd(Ui.dp(this, 12));
+        arrows.addView(createPlayerArrow(owner, actions, PlayerActionFilter.Arrow.PREVIOUS,
+                previousId, "Назад"), previousParams);
+        arrows.addView(createPlayerArrow(owner, actions, PlayerActionFilter.Arrow.NEXT,
+                nextId, "Вперёд"), new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams arrowParams = fullWrap();
+        arrowParams.topMargin = Ui.dp(this, 6);
+        playerActionsList.addView(arrows, arrowParams);
         if (actions.isEmpty()) return;
         List<MediaCustomAction> shown = rules.choose(actions, limit);
         int iconSize = Ui.dp(this, 24);
@@ -4582,14 +4593,15 @@ public final class MainActivity extends ScaledActivity {
                         + "пока их не скрыть."));
     }
 
-    private void addPlayerArrow(String owner, List<MediaCustomAction> actions,
+    private LinearLayout createPlayerArrow(String owner, List<MediaCustomAction> actions,
             PlayerActionFilter.Arrow arrow, String savedId, String label) {
         List<String> ids = new ArrayList<>();
         List<String> labels = new ArrayList<>();
+        Map<String, MediaCustomAction> actionsById = new HashMap<>();
         ids.add("");
         labels.add("Стандартная команда");
         for (MediaCustomAction action : actions) {
-            if (ids.contains(action.action)) continue;
+            if (actionsById.putIfAbsent(action.action, action) != null) continue;
             ids.add(action.action);
             labels.add(action.label());
         }
@@ -4600,7 +4612,31 @@ public final class MainActivity extends ScaledActivity {
         Spinner chooser = new Spinner(this);
         chooser.setContentDescription(label);
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item, labels);
+                android.R.layout.simple_spinner_item, labels) {
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                return bindIcon(super.getView(position, convertView, parent), position);
+            }
+
+            @Override public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                return bindIcon(super.getDropDownView(position, convertView, parent), position);
+            }
+
+            private View bindIcon(View view, int position) {
+                TextView item = (TextView) view;
+                MediaCustomAction action = actionsById.get(ids.get(position));
+                Drawable icon = action == null ? null : CustomActionIcons.load(MainActivity.this, action);
+                if (icon != null) {
+                    int size = Ui.dp(MainActivity.this, 20);
+                    icon.setBounds(0, 0, size, size);
+                    icon.setTint(item.getCurrentTextColor());
+                }
+                item.setCompoundDrawablePadding(Ui.dp(MainActivity.this, 8));
+                item.setCompoundDrawablesRelative(icon, null, null, null);
+                item.setSingleLine();
+                item.setEllipsize(TextUtils.TruncateAt.END);
+                return item;
+            }
+        };
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         chooser.setAdapter(adapter);
         chooser.setSelection(ids.indexOf(savedId), false);
@@ -4619,18 +4655,14 @@ public final class MainActivity extends ScaledActivity {
 
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView name = text(label, 15, Ui.PRIMARY, Typeface.NORMAL);
-        row.addView(name, new LinearLayout.LayoutParams(Ui.dp(this, 80),
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        FrameLayout field = dropdownField(chooser);
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.addView(text(label, 15, Ui.PRIMARY, Typeface.NORMAL), fullWrap());
         chooser.setMinimumHeight(Ui.dp(this, 48));
-        row.addView(field, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout.LayoutParams rowParams = fullWrap();
-        rowParams.topMargin = Ui.dp(this, 6);
-        playerActionsList.addView(row, rowParams);
+        LinearLayout.LayoutParams fieldParams = fullWrap();
+        fieldParams.topMargin = Ui.dp(this, 4);
+        column.addView(dropdownField(chooser), fieldParams);
+        return column;
     }
 
     /**
