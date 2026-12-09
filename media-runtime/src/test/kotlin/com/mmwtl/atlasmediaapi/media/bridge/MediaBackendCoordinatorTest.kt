@@ -124,11 +124,13 @@ class MediaBackendCoordinatorTest {
     }
 
     @Test
-    fun `source loss recovery falls back to non-autoplay switch when call cancels autoplay`() = runBlocking {
+    fun `source loss recovery keeps bounded retries without autoplay after call cancels autoplay`() = runBlocking {
+        val waits = mutableListOf<Long>()
         val attempts = mutableListOf<Pair<Int, Boolean>>()
         val outcomes = ArrayDeque(
             listOf(
                 SourceLossAttemptResult.CALL_ACTIVE,
+                SourceLossAttemptResult.FAILED,
                 SourceLossAttemptResult.SUCCEEDED,
             ),
         )
@@ -138,7 +140,7 @@ class MediaBackendCoordinatorTest {
             retryDelaysMs = MediaBackendCoordinator.SOURCE_LOSS_RETRY_DELAYS_MS,
             autoplay = true,
             isActive = { true },
-            wait = {},
+            wait = { waits += it },
             attemptSwitch = { attempt, autoplay ->
                 attempts += attempt to autoplay
                 outcomes.removeFirst()
@@ -146,7 +148,43 @@ class MediaBackendCoordinatorTest {
         )
 
         assertEquals(SourceLossRecoveryResult.SWITCHED_WITHOUT_AUTOPLAY_FOR_CALL, result)
-        assertEquals(listOf(0 to true, 0 to false), attempts)
+        assertEquals(listOf(1_000L), waits)
+        assertEquals(listOf(0 to true, 0 to false, 1 to false), attempts)
+    }
+
+    @Test
+    fun `source loss recovery stops when a real MediaCommandGate admits a user command during retry wait`() = runBlocking {
+        val gate = MediaCommandGate()
+        val admittedAtStart = gate.currentGeneration()
+        val attempts = mutableListOf<Int>()
+
+        val result = runSourceLossRecovery(
+            settleDelayMs = 0L,
+            retryDelaysMs = MediaBackendCoordinator.SOURCE_LOSS_RETRY_DELAYS_MS,
+            autoplay = true,
+            isActive = { gate.currentGeneration() == admittedAtStart },
+            wait = {
+                // User presses PAUSE or another command while recovery waits to retry.
+                gate.admit()
+            },
+            attemptSwitch = { attempt, _ ->
+                attempts += attempt
+                SourceLossAttemptResult.FAILED
+            },
+        )
+
+        assertEquals(SourceLossRecoveryResult.ABORTED, result)
+        assertEquals(listOf(0), attempts)
+    }
+
+    @Test
+    fun `source eligibility stops recovery after user switches to another native source`() {
+        assertTrue(isSourceStillEligibleForLossRecovery("ONLINE", BridgeAudioSource.CPAA, BridgeAudioSource.BT))
+        assertTrue(isSourceStillEligibleForLossRecovery("CPAA", BridgeAudioSource.CPAA, BridgeAudioSource.BT))
+        assertTrue(isSourceStillEligibleForLossRecovery("BT", BridgeAudioSource.CPAA, BridgeAudioSource.BT))
+        assertTrue(isSourceStillEligibleForLossRecovery("UNKNOWN", BridgeAudioSource.CPAA, BridgeAudioSource.BT))
+        assertFalse(isSourceStillEligibleForLossRecovery("RADIO", BridgeAudioSource.CPAA, BridgeAudioSource.BT))
+        assertFalse(isSourceStillEligibleForLossRecovery("USB", BridgeAudioSource.CPAA, BridgeAudioSource.BT))
     }
 
     @Test

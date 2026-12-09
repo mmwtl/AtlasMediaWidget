@@ -52,6 +52,9 @@ class MediaCommandGate {
         }
     }
 
+    /** Current user-command generation; pass to [run] to detect commands admitted during a wait. */
+    fun currentGeneration(): Long = generation.get()
+
     /**
      * Admits a user command: supersedes interruptible commands that are running or still waiting
      * for their turn. Call it synchronously when the command is received and pass the result to

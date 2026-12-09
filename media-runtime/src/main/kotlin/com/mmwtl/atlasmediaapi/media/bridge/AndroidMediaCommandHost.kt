@@ -666,20 +666,26 @@ class AndroidMediaCommandHost(
 
         return runCatching {
             rememberOnlineSessionBeforeLeaving(center, oneOsSource)
-            val sourceConfirmed = sourceSwitch.requestAndConfirm(
-                target = effectiveBridgeTarget,
-                requestTarget = {
-                    if (oneOsSource == MediaCenterConstant.AudioSource.AUDIO_SOURCE_ONLINE &&
-                        oneOsApp == MediaCenterConstant.AppSource.UNKNOWN
-                    ) {
-                        center.requestAudioSource(oneOsSource, MediaCenterConstant.AppSource.WECARFLOW)
-                    } else if (oneOsApp != MediaCenterConstant.AppSource.UNKNOWN) {
-                        center.requestAudioSource(oneOsSource, oneOsApp)
-                    } else {
-                        center.requestAudioSource(oneOsSource)
-                    }
-                },
-            )
+            val alreadyOnBluetooth = oneOsSource == MediaCenterConstant.AudioSource.AUDIO_SOURCE_BT &&
+                runCatching { center.currentAudioSource }.getOrNull() == oneOsSource
+            val sourceConfirmed = if (alreadyOnBluetooth) {
+                true
+            } else {
+                sourceSwitch.requestAndConfirm(
+                    target = effectiveBridgeTarget,
+                    requestTarget = {
+                        if (oneOsSource == MediaCenterConstant.AudioSource.AUDIO_SOURCE_ONLINE &&
+                            oneOsApp == MediaCenterConstant.AppSource.UNKNOWN
+                        ) {
+                            center.requestAudioSource(oneOsSource, MediaCenterConstant.AppSource.WECARFLOW)
+                        } else if (oneOsApp != MediaCenterConstant.AppSource.UNKNOWN) {
+                            center.requestAudioSource(oneOsSource, oneOsApp)
+                        } else {
+                            center.requestAudioSource(oneOsSource)
+                        }
+                    },
+                )
+            }
             if (!sourceConfirmed) {
                 Timber.w("OneOS did not confirm source %s within timeout", effectiveBridgeTarget.name)
                 return@runCatching false

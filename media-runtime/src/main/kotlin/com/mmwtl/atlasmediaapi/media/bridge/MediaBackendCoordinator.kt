@@ -37,6 +37,7 @@ class MediaBackendCoordinator(
         val DEFAULT_SOURCE_RETRY_DELAYS_MS = listOf(1_000L, 2_000L, 4_000L, 8_000L)
         const val CPAA_SOURCE_LOSS_SETTLE_DELAY_MS = 400L
         val SOURCE_LOSS_RETRY_DELAYS_MS = listOf(1_000L, 2_000L)
+        const val OPEN_HEADUNIT_DISCONNECT_FALLBACK_MS = 2_000L
     }
 
     val stateRepository: MediaStateRepository = MediaStateRepository()
@@ -54,6 +55,7 @@ class MediaBackendCoordinator(
         carPlayArtworkProvider = { if (::carPlayBridge.isInitialized) carPlayBridge.getCachedArtwork() else null },
         onActiveSourceLost = ::handleActiveSourceLost,
         canStartOnlinePlayer = { preferences.defaultMediaPackage.isNotBlank() },
+        onOpenHeadunitSessionVanished = ::scheduleOpenHeadunitDisconnectFallback,
     )
     val sessionObserver: MediaSessionObserver = MediaSessionObserver(context, stateHub)
     val oneOsAdapter: OneOsMediaBridgeAdapter = OneOsMediaBridgeAdapter(
@@ -122,6 +124,7 @@ class MediaBackendCoordinator(
     private var defaultSourceJob: Job? = null
     private var activeSourceLossJob: Job? = null
     private var activeLostSource: BridgeAudioSource? = null
+    private var openHeadunitDisconnectFallbackJob: Job? = null
     private var openHeadunitReceiverRegistered = false
     private val openHeadunitReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -131,6 +134,8 @@ class MediaBackendCoordinator(
             Timber.i("Open Headunit session state=%s reason=%s action=%s", state, reason, intent.action)
             when (state) {
                 "projecting" -> {
+                    openHeadunitDisconnectFallbackJob?.cancel()
+                    openHeadunitDisconnectFallbackJob = null
                     if (activeLostSource == BridgeAudioSource.CPAA) {
                         activeSourceLossJob?.cancel()
                         activeSourceLossJob = null
@@ -142,9 +147,18 @@ class MediaBackendCoordinator(
                         withContext(Dispatchers.IO) { sessionObserver.refreshActiveController() }
                     }
                 }
-                "disconnected" -> stateHub.onOpenHeadunitDisconnected(
-                    settingsRestart = reason == "settings_restart",
-                )
+                "disconnected" -> {
+                    openHeadunitDisconnectFallbackJob?.cancel()
+                    openHeadunitDisconnectFallbackJob = null
+                    val settingsRestart = reason == "settings_restart"
+                    if (settingsRestart && activeLostSource == BridgeAudioSource.CPAA) {
+                        Timber.i("Cancelling CPAA source-loss switch: Open Headunit settings restart")
+                        activeSourceLossJob?.cancel()
+                        activeSourceLossJob = null
+                        activeLostSource = null
+                    }
+                    stateHub.onOpenHeadunitDisconnected(settingsRestart = settingsRestart)
+                }
             }
         }
     }
@@ -268,6 +282,8 @@ class MediaBackendCoordinator(
         activeSourceLossJob?.cancel()
         activeSourceLossJob = null
         activeLostSource = null
+        openHeadunitDisconnectFallbackJob?.cancel()
+        openHeadunitDisconnectFallbackJob = null
         hasAppliedDefaultSource = false
 
         val wasDemoBackend = activeBackendIsDemo
@@ -506,6 +522,22 @@ class MediaBackendCoordinator(
         }
     }
 
+    /** Cancels pending startup or source-loss automation as soon as a client sends a command. */
+    fun onUserCommandReceived() {
+        if (defaultSourceJob?.isActive == true) {
+            Timber.i("Cancelling startup default source switch due to incoming user command")
+            defaultSourceJob?.cancel()
+            defaultSourceJob = null
+            hasAppliedDefaultSource = true
+        }
+        if (activeSourceLossJob?.isActive == true) {
+            Timber.i("Cancelling source-loss switch due to incoming user command")
+            activeSourceLossJob?.cancel()
+            activeSourceLossJob = null
+            activeLostSource = null
+        }
+    }
+
     fun cancelDefaultSourceSwitch() {
         if (isApplyingDefaultSource) return
         if (defaultSourceJob?.isActive == true) {
@@ -519,6 +551,19 @@ class MediaBackendCoordinator(
             activeSourceLossJob?.cancel()
             activeSourceLossJob = null
             activeLostSource = null
+        }
+    }
+
+    private fun scheduleOpenHeadunitDisconnectFallback() {
+        scope.launch {
+            if (!isBackendStarted || activeBackendIsDemo) return@launch
+            openHeadunitDisconnectFallbackJob?.cancel()
+            openHeadunitDisconnectFallbackJob = scope.launch {
+                delay(OPEN_HEADUNIT_DISCONNECT_FALLBACK_MS)
+                if (isBackendStarted && !activeBackendIsDemo) {
+                    stateHub.onOpenHeadunitDisconnectFallback()
+                }
+            }
         }
     }
 
@@ -542,6 +587,7 @@ class MediaBackendCoordinator(
 
         val autoplay = preferences.autoSwitchToDefaultAutoplayOnSourceLost && wasPlaying
         val settleDelayMs = if (lostSource == BridgeAudioSource.CPAA) CPAA_SOURCE_LOSS_SETTLE_DELAY_MS else 0L
+        val admittedAtStart = commandGate.currentGeneration()
         Timber.i(
             "Active source %s lost (wasPlaying=%b), auto-switching to default source %s (autoplay=%b, settleMs=%d)",
             lostSource.name,
@@ -556,14 +602,28 @@ class MediaBackendCoordinator(
                     settleDelayMs = settleDelayMs,
                     retryDelaysMs = SOURCE_LOSS_RETRY_DELAYS_MS,
                     autoplay = autoplay,
-                    isActive = { isBackendStarted && !activeBackendIsDemo },
+                    isActive = {
+                        isBackendStarted &&
+                            !activeBackendIsDemo &&
+                            commandGate.currentGeneration() == admittedAtStart &&
+                            isSourceStillEligibleForLossRecovery(
+                                currentSourceName = stateHub.selectedSourceName(),
+                                lostSource = lostSource,
+                                targetSource = targetSource,
+                            )
+                    },
                 ) { attempt, attemptAutoplay ->
+                    val btPlayGenBefore = oneOsAdapter.playStateGeneration(
+                        com.geely.lib.oneosapi.mediacenter.constant.MediaCenterConstant.AudioSource.AUDIO_SOURCE_BT,
+                    )
                     Timber.i(
-                        "Applying source-loss switch %s -> %s (autoplay=%b, attempt=%d)",
+                        "Applying source-loss switch %s -> %s (autoplay=%b, attempt=%d, currentSource=%s, btPlayGen=%d)",
                         lostSource.name,
                         targetSource.name,
                         attemptAutoplay,
                         attempt + 1,
+                        stateHub.selectedSourceName(),
+                        btPlayGenBefore,
                     )
                     val preempted = java.util.concurrent.atomic.AtomicBoolean(false)
                     isApplyingDefaultSource = true
@@ -573,6 +633,7 @@ class MediaBackendCoordinator(
                                 commandGate.run(
                                     interruptible = true,
                                     onPreempted = { preempted.set(true) },
+                                    admittedGeneration = admittedAtStart,
                                 ) {
                                     commandHost.setSource(
                                         source = targetSource,
@@ -585,12 +646,26 @@ class MediaBackendCoordinator(
                     } finally {
                         isApplyingDefaultSource = false
                     }
-                    when {
+                    val btPlayGenAfter = oneOsAdapter.playStateGeneration(
+                        com.geely.lib.oneosapi.mediacenter.constant.MediaCenterConstant.AudioSource.AUDIO_SOURCE_BT,
+                    )
+                    val outcome = when {
                         preempted.get() -> SourceLossAttemptResult.PREEMPTED
                         switched == null -> SourceLossAttemptResult.CALL_ACTIVE
                         switched -> SourceLossAttemptResult.SUCCEEDED
                         else -> SourceLossAttemptResult.FAILED
                     }
+                    Timber.i(
+                        "Source-loss attempt %d finished: outcome=%s currentSource=%s target=%s autoplay=%b btPlayGen=%d->%d",
+                        attempt + 1,
+                        outcome.name,
+                        stateHub.selectedSourceName(),
+                        targetSource.name,
+                        attemptAutoplay,
+                        btPlayGenBefore,
+                        btPlayGenAfter,
+                    )
+                    outcome
                 }
                 when (result) {
                     SourceLossRecoveryResult.SUCCEEDED -> Timber.i(
@@ -687,12 +762,27 @@ internal enum class SourceLossRecoveryResult {
     ABORTED,
 }
 
+internal fun isSourceStillEligibleForLossRecovery(
+    currentSourceName: String,
+    lostSource: BridgeAudioSource,
+    targetSource: BridgeAudioSource,
+): Boolean {
+    val current = runCatching { BridgeAudioSource.valueOf(currentSourceName) }.getOrNull()
+        ?: return true
+    return current == lostSource ||
+        current == targetSource ||
+        current == BridgeAudioSource.ONLINE ||
+        current == BridgeAudioSource.UNKNOWN ||
+        current == BridgeAudioSource.OTHER
+}
+
 /**
  * Restores the default source after an active source disconnects.
  *
  * A short settle delay and bounded retries cover USB/Android Auto teardown and Bluetooth A2DP
- * handoff races. When an active phone call cancels automatic playback, one non-autoplay switch is
- * attempted so the card still leaves the lost source without fighting the call's audio focus.
+ * handoff races. When an active phone call cancels automatic playback, recovery switches to
+ * non-autoplay mode for the remaining bounded retries so the card still leaves the lost source
+ * without fighting the call's audio focus.
  */
 internal suspend fun runSourceLossRecovery(
     settleDelayMs: Long,
@@ -708,25 +798,42 @@ internal suspend fun runSourceLossRecovery(
         if (!isActive()) return SourceLossRecoveryResult.ABORTED
     }
     var attempt = 0
+    var currentAutoplay = autoplay
+    var callCancelledAutoplay = false
     while (isActive()) {
-        when (attemptSwitch(attempt, autoplay)) {
-            SourceLossAttemptResult.SUCCEEDED -> return SourceLossRecoveryResult.SUCCEEDED
+        when (attemptSwitch(attempt, currentAutoplay)) {
+            SourceLossAttemptResult.SUCCEEDED -> return if (callCancelledAutoplay) {
+                SourceLossRecoveryResult.SWITCHED_WITHOUT_AUTOPLAY_FOR_CALL
+            } else {
+                SourceLossRecoveryResult.SUCCEEDED
+            }
             SourceLossAttemptResult.PREEMPTED -> return SourceLossRecoveryResult.PREEMPTED
             SourceLossAttemptResult.CALL_ACTIVE -> {
+                callCancelledAutoplay = true
+                currentAutoplay = false
                 if (!isActive()) return SourceLossRecoveryResult.ABORTED
-                return when (attemptSwitch(attempt, false)) {
+                when (attemptSwitch(attempt, false)) {
                     SourceLossAttemptResult.SUCCEEDED ->
-                        SourceLossRecoveryResult.SWITCHED_WITHOUT_AUTOPLAY_FOR_CALL
+                        return SourceLossRecoveryResult.SWITCHED_WITHOUT_AUTOPLAY_FOR_CALL
                     SourceLossAttemptResult.PREEMPTED ->
-                        SourceLossRecoveryResult.PREEMPTED
+                        return SourceLossRecoveryResult.PREEMPTED
                     SourceLossAttemptResult.FAILED,
-                    SourceLossAttemptResult.CALL_ACTIVE ->
-                        SourceLossRecoveryResult.CANCELLED_FOR_CALL
+                    SourceLossAttemptResult.CALL_ACTIVE -> {
+                        val retryDelay = retryDelaysMs.getOrNull(attempt)
+                            ?: return SourceLossRecoveryResult.CANCELLED_FOR_CALL
+                        attempt++
+                        if (!isActive()) return SourceLossRecoveryResult.ABORTED
+                        wait(retryDelay)
+                    }
                 }
             }
             SourceLossAttemptResult.FAILED -> {
                 val retryDelay = retryDelaysMs.getOrNull(attempt)
-                    ?: return SourceLossRecoveryResult.EXHAUSTED
+                    ?: return if (callCancelledAutoplay) {
+                        SourceLossRecoveryResult.CANCELLED_FOR_CALL
+                    } else {
+                        SourceLossRecoveryResult.EXHAUSTED
+                    }
                 attempt++
                 if (!isActive()) return SourceLossRecoveryResult.ABORTED
                 wait(retryDelay)
