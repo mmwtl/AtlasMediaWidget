@@ -3,6 +3,7 @@ package com.mmwtl.atlasmediaapi.media.bridge
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.media.session.MediaController
 import com.geely.lib.oneosapi.mediacenter.constant.MediaCenterConstant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 
 @RunWith(RobolectricTestRunner::class)
 class MediaStateHubTransitionTest {
@@ -177,6 +179,87 @@ class MediaStateHubTransitionTest {
         )
 
         assertEquals(MediaCenterConstant.AudioSource.AUDIO_SOURCE_BT, actualSource)
+    }
+
+    @Test
+    fun `Open Headunit loss survives removal of track metadata and emits once per projection`() {
+        val losses = mutableListOf<Pair<BridgeAudioSource, Boolean>>()
+        val fixture = fixture { source, wasPlaying -> losses += source to wasPlaying }
+        withOpenHeadunit(fixture) { controller ->
+            fixture.hub.onOpenHeadunitProjecting()
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            fixture.hub.onPlayerContentGone()
+            assertEquals(BridgeAudioSource.ONLINE.name, fixture.repository.snapshot().audioSource)
+            fixture.hub.onMediaController(null)
+            assertTrue(losses.isEmpty())
+
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+            assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+
+            fixture.hub.onOpenHeadunitProjecting()
+            fixture.publishTrack(controller, PlaybackState.STATE_PAUSED)
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+            fixture.hub.onMediaController(null)
+            assertEquals(listOf(BridgeAudioSource.CPAA to true, BridgeAudioSource.CPAA to false), losses)
+        }
+    }
+
+    @Test
+    fun `Open Headunit settings restart and manual source choice suppress automatic switching`() {
+        val losses = mutableListOf<BridgeAudioSource>()
+        val fixture = fixture { source, _ -> losses += source }
+        withOpenHeadunit(fixture) { controller ->
+            fixture.hub.onOpenHeadunitProjecting()
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = true)
+            fixture.hub.onMediaController(null)
+
+            fixture.hub.onOpenHeadunitProjecting()
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            fixture.hub.beginSourceTransition(BridgeAudioSource.RADIO)
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+            assertTrue(losses.isEmpty())
+        }
+    }
+
+    @Test
+    fun `Open Headunit loss still works when observation starts during projection`() {
+        val losses = mutableListOf<Pair<BridgeAudioSource, Boolean>>()
+        val fixture = fixture { source, playing -> losses += source to playing }
+        withOpenHeadunit(fixture) { controller ->
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            fixture.hub.onPlayerContentGone()
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+            assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+        }
+    }
+
+    private fun withOpenHeadunit(fixture: Fixture, block: (MediaController) -> Unit) {
+        fixture.hub.onBackendConnected(
+            MediaCenterConstant.AudioSource.AUDIO_SOURCE_ONLINE,
+            MediaCenterConstant.AppSource.UNKNOWN,
+            emptyMap(),
+        )
+        val context = RuntimeEnvironment.getApplication()
+        val session = MediaSession(context, "Open Headunit")
+        try {
+            val controller = MediaController(context, session.sessionToken)
+            shadowOf(controller).setPackageName("com.geely.headunitrevived")
+            block(controller)
+        } finally {
+            session.release()
+        }
+    }
+
+    private fun Fixture.publishTrack(controller: MediaController, state: Int) {
+        val track = MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, "A track")
+            .build()
+        val playback = PlaybackState.Builder()
+            .setState(state, 0L, if (state == PlaybackState.STATE_PLAYING) 1f else 0f)
+            .build()
+        hub.onMediaController(controller, track, playback)
     }
 
     private data class Fixture(
