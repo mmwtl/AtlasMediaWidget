@@ -400,6 +400,7 @@ class MediaStateHub(
     internal fun onOpenHeadunitDisconnected(settingsRestart: Boolean) {
         synchronized(mediaCallbackLock) {
             val wasPlaying = openHeadunitWasPlaying
+            if (!openHeadunitProjecting && wasPlaying == null) return
             openHeadunitWasPlaying = null
             openHeadunitProjecting = false
             openHeadunitEnded = true

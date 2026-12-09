@@ -3,10 +3,7 @@ package com.mmwtl.atlasmediaapi.media.bridge
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
-import android.media.MediaMetadata
 import android.media.session.MediaController
-import android.media.session.MediaSession
-import android.media.session.PlaybackState
 import com.geely.lib.oneosapi.mediacenter.constant.MediaCenterConstant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
