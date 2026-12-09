@@ -296,6 +296,51 @@ class MediaStateHubTransitionTest {
         }
     }
 
+    @Test
+    fun `paused background player before Open Headunit disconnect does not suppress loss while playing player does`() {
+        val losses = mutableListOf<Pair<BridgeAudioSource, Boolean>>()
+        val fixture = fixture { source, playing -> losses += source to playing }
+        val context = RuntimeEnvironment.getApplication()
+        val otherSession = MediaSession(context, "Other player")
+        try {
+            val otherController = MediaController(context, otherSession.sessionToken)
+            shadowOf(otherController).setPackageName("ru.yandex.music")
+            withOpenHeadunit(fixture) { ohuController ->
+                fixture.hub.onOpenHeadunitProjecting()
+                fixture.publishTrack(ohuController, PlaybackState.STATE_PLAYING)
+                // Dormant paused background player takes over before OHU disconnect broadcast arrives.
+                fixture.publishTrack(otherController, PlaybackState.STATE_PAUSED)
+                fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+                assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+
+                // Actively playing another player transfers ownership away from OHU.
+                fixture.hub.onOpenHeadunitProjecting()
+                fixture.publishTrack(ohuController, PlaybackState.STATE_PLAYING)
+                fixture.publishTrack(otherController, PlaybackState.STATE_PLAYING)
+                fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+                assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+            }
+        } finally {
+            otherSession.release()
+        }
+    }
+
+    @Test
+    fun `transient unknown OneOS source does not clear Open Headunit ownership`() {
+        val losses = mutableListOf<Pair<BridgeAudioSource, Boolean>>()
+        val fixture = fixture { source, playing -> losses += source to playing }
+        withOpenHeadunit(fixture) { controller ->
+            fixture.hub.onOpenHeadunitProjecting()
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            fixture.hub.onSourceChanged(
+                MediaCenterConstant.AudioSource.AUDIO_SOURCE_UNKNOWN,
+                MediaCenterConstant.AppSource.UNKNOWN,
+            )
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+            assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+        }
+    }
+
     private fun withOpenHeadunit(fixture: Fixture, block: (MediaController) -> Unit) {
         fixture.hub.onBackendConnected(
             MediaCenterConstant.AudioSource.AUDIO_SOURCE_ONLINE,

@@ -1,5 +1,6 @@
 package com.mmwtl.atlasmediaapi.media.bridge
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -91,5 +92,82 @@ class MediaBackendCoordinatorTest {
     fun `Open Headunit session state actions cover all supported packages`() {
         val expected = OPEN_HEADUNIT_MEDIA_SESSION_PACKAGES.map { "$it.SESSION_STATE" }.toSet()
         assertEquals(expected, MediaBackendCoordinator.OPEN_HEADUNIT_SESSION_STATE_ACTIONS)
+    }
+
+    @Test
+    fun `source loss recovery waits settle delay and retries failed switches`() = runBlocking {
+        val waits = mutableListOf<Long>()
+        val attempts = mutableListOf<Pair<Int, Boolean>>()
+        val outcomes = ArrayDeque(
+            listOf(
+                SourceLossAttemptResult.FAILED,
+                SourceLossAttemptResult.FAILED,
+                SourceLossAttemptResult.SUCCEEDED,
+            ),
+        )
+
+        val result = runSourceLossRecovery(
+            settleDelayMs = MediaBackendCoordinator.CPAA_SOURCE_LOSS_SETTLE_DELAY_MS,
+            retryDelaysMs = MediaBackendCoordinator.SOURCE_LOSS_RETRY_DELAYS_MS,
+            autoplay = true,
+            isActive = { true },
+            wait = { waits += it },
+            attemptSwitch = { attempt, autoplay ->
+                attempts += attempt to autoplay
+                outcomes.removeFirst()
+            },
+        )
+
+        assertEquals(SourceLossRecoveryResult.SUCCEEDED, result)
+        assertEquals(listOf(400L, 1_000L, 2_000L), waits)
+        assertEquals(listOf(0 to true, 1 to true, 2 to true), attempts)
+    }
+
+    @Test
+    fun `source loss recovery falls back to non-autoplay switch when call cancels autoplay`() = runBlocking {
+        val attempts = mutableListOf<Pair<Int, Boolean>>()
+        val outcomes = ArrayDeque(
+            listOf(
+                SourceLossAttemptResult.CALL_ACTIVE,
+                SourceLossAttemptResult.SUCCEEDED,
+            ),
+        )
+
+        val result = runSourceLossRecovery(
+            settleDelayMs = 0L,
+            retryDelaysMs = MediaBackendCoordinator.SOURCE_LOSS_RETRY_DELAYS_MS,
+            autoplay = true,
+            isActive = { true },
+            wait = {},
+            attemptSwitch = { attempt, autoplay ->
+                attempts += attempt to autoplay
+                outcomes.removeFirst()
+            },
+        )
+
+        assertEquals(SourceLossRecoveryResult.SWITCHED_WITHOUT_AUTOPLAY_FOR_CALL, result)
+        assertEquals(listOf(0 to true, 0 to false), attempts)
+    }
+
+    @Test
+    fun `source loss recovery stops immediately when preempted by user`() = runBlocking {
+        val waits = mutableListOf<Long>()
+        val attempts = mutableListOf<Int>()
+
+        val result = runSourceLossRecovery(
+            settleDelayMs = 0L,
+            retryDelaysMs = MediaBackendCoordinator.SOURCE_LOSS_RETRY_DELAYS_MS,
+            autoplay = true,
+            isActive = { true },
+            wait = { waits += it },
+            attemptSwitch = { attempt, _ ->
+                attempts += attempt
+                SourceLossAttemptResult.PREEMPTED
+            },
+        )
+
+        assertEquals(SourceLossRecoveryResult.PREEMPTED, result)
+        assertEquals(listOf(0), attempts)
+        assertTrue(waits.isEmpty())
     }
 }

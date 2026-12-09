@@ -35,6 +35,8 @@ class MediaBackendCoordinator(
         const val RECONCILE_INTERVAL_MS = 10_000L
         val RECONNECT_DELAYS_MS = listOf(2_000L, 5_000L, 10_000L, 30_000L)
         val DEFAULT_SOURCE_RETRY_DELAYS_MS = listOf(1_000L, 2_000L, 4_000L, 8_000L)
+        const val CPAA_SOURCE_LOSS_SETTLE_DELAY_MS = 400L
+        val SOURCE_LOSS_RETRY_DELAYS_MS = listOf(1_000L, 2_000L)
     }
 
     val stateRepository: MediaStateRepository = MediaStateRepository()
@@ -512,6 +514,12 @@ class MediaBackendCoordinator(
             defaultSourceJob = null
             hasAppliedDefaultSource = true
         }
+        if (activeSourceLossJob?.isActive == true) {
+            Timber.i("Cancelling pending source-loss switch due to explicit user action")
+            activeSourceLossJob?.cancel()
+            activeSourceLossJob = null
+            activeLostSource = null
+        }
     }
 
     private fun handleActiveSourceLost(lostSource: BridgeAudioSource, wasPlaying: Boolean) {
@@ -533,29 +541,83 @@ class MediaBackendCoordinator(
         }
 
         val autoplay = preferences.autoSwitchToDefaultAutoplayOnSourceLost && wasPlaying
+        val settleDelayMs = if (lostSource == BridgeAudioSource.CPAA) CPAA_SOURCE_LOSS_SETTLE_DELAY_MS else 0L
         Timber.i(
-            "Active source %s lost (wasPlaying=%b), auto-switching to default source %s (autoplay=%b)",
+            "Active source %s lost (wasPlaying=%b), auto-switching to default source %s (autoplay=%b, settleMs=%d)",
             lostSource.name,
             wasPlaying,
             targetSource.name,
             autoplay,
+            settleDelayMs,
         )
         val lossJob = scope.launch(start = CoroutineStart.LAZY) {
-            isApplyingDefaultSource = true
             try {
-                val switched = runAutoplay(autoplay) {
-                    withContext(Dispatchers.IO) {
-                        commandGate.run(interruptible = true) {
-                            commandHost.setSource(
-                                source = targetSource,
-                                appSource = null,
-                                autoplay = autoplay,
-                            )
+                val result = runSourceLossRecovery(
+                    settleDelayMs = settleDelayMs,
+                    retryDelaysMs = SOURCE_LOSS_RETRY_DELAYS_MS,
+                    autoplay = autoplay,
+                    isActive = { isBackendStarted && !activeBackendIsDemo },
+                ) { attempt, attemptAutoplay ->
+                    Timber.i(
+                        "Applying source-loss switch %s -> %s (autoplay=%b, attempt=%d)",
+                        lostSource.name,
+                        targetSource.name,
+                        attemptAutoplay,
+                        attempt + 1,
+                    )
+                    val preempted = java.util.concurrent.atomic.AtomicBoolean(false)
+                    isApplyingDefaultSource = true
+                    val switched = try {
+                        runAutoplay(attemptAutoplay) {
+                            withContext(Dispatchers.IO) {
+                                commandGate.run(
+                                    interruptible = true,
+                                    onPreempted = { preempted.set(true) },
+                                ) {
+                                    commandHost.setSource(
+                                        source = targetSource,
+                                        appSource = null,
+                                        autoplay = attemptAutoplay,
+                                    )
+                                }
+                            }
                         }
+                    } finally {
+                        isApplyingDefaultSource = false
+                    }
+                    when {
+                        preempted.get() -> SourceLossAttemptResult.PREEMPTED
+                        switched == null -> SourceLossAttemptResult.CALL_ACTIVE
+                        switched -> SourceLossAttemptResult.SUCCEEDED
+                        else -> SourceLossAttemptResult.FAILED
                     }
                 }
-                if (switched == null) {
-                    Timber.i("Default source switch after losing %s cancelled: a call is active", lostSource.name)
+                when (result) {
+                    SourceLossRecoveryResult.SUCCEEDED -> Timber.i(
+                        "Default source %s restored after losing %s",
+                        targetSource.name,
+                        lostSource.name,
+                    )
+                    SourceLossRecoveryResult.SWITCHED_WITHOUT_AUTOPLAY_FOR_CALL -> Timber.i(
+                        "Default source %s selected without autoplay after losing %s: a call is active",
+                        targetSource.name,
+                        lostSource.name,
+                    )
+                    SourceLossRecoveryResult.CANCELLED_FOR_CALL -> Timber.i(
+                        "Default source switch after losing %s cancelled: a call is active",
+                        lostSource.name,
+                    )
+                    SourceLossRecoveryResult.PREEMPTED -> Timber.i(
+                        "Default source switch after losing %s cancelled by a newer user command",
+                        lostSource.name,
+                    )
+                    SourceLossRecoveryResult.EXHAUSTED -> Timber.w(
+                        "Default source %s was not restored after losing %s after %d attempts",
+                        targetSource.name,
+                        lostSource.name,
+                        SOURCE_LOSS_RETRY_DELAYS_MS.size + 1,
+                    )
+                    SourceLossRecoveryResult.ABORTED -> Unit
                 }
             } finally {
                 isApplyingDefaultSource = false
@@ -607,4 +669,69 @@ class MediaBackendCoordinator(
             }
         }
     }
+}
+
+internal enum class SourceLossAttemptResult {
+    SUCCEEDED,
+    FAILED,
+    PREEMPTED,
+    CALL_ACTIVE,
+}
+
+internal enum class SourceLossRecoveryResult {
+    SUCCEEDED,
+    SWITCHED_WITHOUT_AUTOPLAY_FOR_CALL,
+    CANCELLED_FOR_CALL,
+    PREEMPTED,
+    EXHAUSTED,
+    ABORTED,
+}
+
+/**
+ * Restores the default source after an active source disconnects.
+ *
+ * A short settle delay and bounded retries cover USB/Android Auto teardown and Bluetooth A2DP
+ * handoff races. When an active phone call cancels automatic playback, one non-autoplay switch is
+ * attempted so the card still leaves the lost source without fighting the call's audio focus.
+ */
+internal suspend fun runSourceLossRecovery(
+    settleDelayMs: Long,
+    retryDelaysMs: List<Long>,
+    autoplay: Boolean,
+    isActive: () -> Boolean,
+    wait: suspend (Long) -> Unit = { delay(it) },
+    attemptSwitch: suspend (attempt: Int, autoplay: Boolean) -> SourceLossAttemptResult,
+): SourceLossRecoveryResult {
+    if (!isActive()) return SourceLossRecoveryResult.ABORTED
+    if (settleDelayMs > 0L) {
+        wait(settleDelayMs)
+        if (!isActive()) return SourceLossRecoveryResult.ABORTED
+    }
+    var attempt = 0
+    while (isActive()) {
+        when (attemptSwitch(attempt, autoplay)) {
+            SourceLossAttemptResult.SUCCEEDED -> return SourceLossRecoveryResult.SUCCEEDED
+            SourceLossAttemptResult.PREEMPTED -> return SourceLossRecoveryResult.PREEMPTED
+            SourceLossAttemptResult.CALL_ACTIVE -> {
+                if (!isActive()) return SourceLossRecoveryResult.ABORTED
+                return when (attemptSwitch(attempt, false)) {
+                    SourceLossAttemptResult.SUCCEEDED ->
+                        SourceLossRecoveryResult.SWITCHED_WITHOUT_AUTOPLAY_FOR_CALL
+                    SourceLossAttemptResult.PREEMPTED ->
+                        SourceLossRecoveryResult.PREEMPTED
+                    SourceLossAttemptResult.FAILED,
+                    SourceLossAttemptResult.CALL_ACTIVE ->
+                        SourceLossRecoveryResult.CANCELLED_FOR_CALL
+                }
+            }
+            SourceLossAttemptResult.FAILED -> {
+                val retryDelay = retryDelaysMs.getOrNull(attempt)
+                    ?: return SourceLossRecoveryResult.EXHAUSTED
+                attempt++
+                if (!isActive()) return SourceLossRecoveryResult.ABORTED
+                wait(retryDelay)
+            }
+        }
+    }
+    return SourceLossRecoveryResult.ABORTED
 }
