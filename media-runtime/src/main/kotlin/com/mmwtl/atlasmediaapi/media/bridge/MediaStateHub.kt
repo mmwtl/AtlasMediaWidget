@@ -63,6 +63,7 @@ class MediaStateHub(
     private var openHeadunitProjecting = false
     private var openHeadunitEnded = false
     private var openHeadunitWasPlaying: Boolean? = null
+    private var openHeadunitLastPlayingRealtimeMs: Long? = null
     private var lastRadioFrequency: Frequency? = null
     private var lastRadioPlaying: Boolean = false
     private var hasRadioState: Boolean = false
@@ -101,7 +102,7 @@ class MediaStateHub(
         availability: Map<BridgeAudioSource, Pair<Boolean, Boolean>>,
     ) {
         val selected = audioSource.toBridgeSource()
-        if (selected != BridgeAudioSource.ONLINE) openHeadunitWasPlaying = null
+        if (selected != BridgeAudioSource.ONLINE) clearOpenHeadunitPlayback()
         availability[BridgeAudioSource.CPAA]?.let { oneOsCpaaAvailability = it }
         reportedLostSources.remove(selected)
         clusterMediaBridge?.setActiveSource(selected)
@@ -207,7 +208,7 @@ class MediaStateHub(
             val pending = pendingSourceTransition
             if (pending != null && pending.target != selected) return
             if (pending?.target == selected) pendingSourceTransition = null
-            if (selected != BridgeAudioSource.ONLINE) openHeadunitWasPlaying = null
+            if (selected != BridgeAudioSource.ONLINE) clearOpenHeadunitPlayback()
             reportedLostSources.remove(selected)
             if (pending?.displayTarget == BridgeAudioSource.CPAA) {
                 reportedLostSources.remove(BridgeAudioSource.CPAA)
@@ -267,7 +268,11 @@ class MediaStateHub(
             nextSourceTransitionGeneration++
             val generation = nextSourceTransitionGeneration
             pendingSourceTransition = PendingSourceTransition(generation, target, displayTarget)
-            if (displayTarget != BridgeAudioSource.CPAA) openHeadunitWasPlaying = null
+            if (displayTarget != BridgeAudioSource.CPAA) {
+                clearOpenHeadunitPlayback()
+            } else {
+                openHeadunitEnded = false
+            }
             generation
         }
 
@@ -378,7 +383,7 @@ class MediaStateHub(
      */
     fun onSessionObservationLost() {
         synchronized(mediaCallbackLock) {
-            openHeadunitWasPlaying = null
+            clearOpenHeadunitPlayback()
             onlineSourcePolicy.onSessionGone()
             val snapshot = repository.snapshot()
             if (snapshot.effectiveOneOsSourceName() == BridgeAudioSource.ONLINE.name &&
@@ -398,15 +403,22 @@ class MediaStateHub(
     }
 
     internal fun onOpenHeadunitDisconnected(settingsRestart: Boolean) {
-        synchronized(mediaCallbackLock) {
+        val lostWasPlaying = synchronized(mediaCallbackLock) {
             val wasPlaying = openHeadunitWasPlaying
             if (!openHeadunitProjecting && wasPlaying == null) return
-            openHeadunitWasPlaying = null
+            val lastPlayingMs = openHeadunitLastPlayingRealtimeMs
+            clearOpenHeadunitPlayback()
             openHeadunitProjecting = false
             openHeadunitEnded = true
-            if (!settingsRestart && wasPlaying != null && reportedLostSources.add(BridgeAudioSource.CPAA)) {
-                onActiveSourceLost(BridgeAudioSource.CPAA, wasPlaying)
-            }
+            val now = android.os.SystemClock.elapsedRealtime()
+            val wasRecentlyPlaying = lastPlayingMs != null && (now - lastPlayingMs) in 0..2500L
+            val shouldReport = !settingsRestart &&
+                wasPlaying != null &&
+                reportedLostSources.add(BridgeAudioSource.CPAA)
+            if (shouldReport) wasPlaying || wasRecentlyPlaying else null
+        }
+        if (lostWasPlaying != null) {
+            onActiveSourceLost(BridgeAudioSource.CPAA, lostWasPlaying)
         }
     }
 
@@ -414,8 +426,13 @@ class MediaStateHub(
         synchronized(mediaCallbackLock) {
             openHeadunitProjecting = false
             openHeadunitEnded = false
-            openHeadunitWasPlaying = null
+            clearOpenHeadunitPlayback()
         }
+    }
+
+    private fun clearOpenHeadunitPlayback() {
+        openHeadunitWasPlaying = null
+        openHeadunitLastPlayingRealtimeMs = null
     }
 
     private fun onMediaControllerLocked(
@@ -444,7 +461,7 @@ class MediaStateHub(
                 val waitsForOpenHeadunit = lostSource == BridgeAudioSource.CPAA &&
                     (openHeadunitProjecting || openHeadunitEnded)
                 if (hadOwner && !waitsForOpenHeadunit) {
-                    if (lostSource == BridgeAudioSource.CPAA) openHeadunitWasPlaying = null
+                    if (lostSource == BridgeAudioSource.CPAA) clearOpenHeadunitPlayback()
                     if (reportedLostSources.add(lostSource)) onActiveSourceLost(lostSource, wasPlaying)
                 }
             }
@@ -461,7 +478,12 @@ class MediaStateHub(
             return null
         }
         val bridgeState = repository.snapshot()
-        if (bridgeState.backendConnected && bridgeState.effectiveOneOsSourceName() !in setOf(
+        val acceptingOpenHeadunitCpaa = isOpenHeadunitPackage(ownerPackage) &&
+            bridgeState.audioSource == BridgeAudioSource.CPAA.name &&
+            bridgeState.ownerPackage.isBlank()
+        if (bridgeState.backendConnected &&
+            !acceptingOpenHeadunitCpaa &&
+            bridgeState.effectiveOneOsSourceName() !in setOf(
                 BridgeAudioSource.ONLINE.name,
                 BridgeAudioSource.UNKNOWN.name,
                 BridgeAudioSource.OTHER.name,
@@ -499,7 +521,14 @@ class MediaStateHub(
                     customActions = state.bridgeCustomActions(ownerPackage),
                 )
             }
-            markPlayingIfActive(state?.state == PlaybackState.STATE_PLAYING)
+            val isPlaying = state?.state == PlaybackState.STATE_PLAYING
+            if (isOpenHeadunitPackage(ownerPackage) && openHeadunitWasPlaying != null) {
+                openHeadunitWasPlaying = isPlaying
+                if (isPlaying) {
+                    openHeadunitLastPlayingRealtimeMs = android.os.SystemClock.elapsedRealtime()
+                }
+            }
+            markPlayingIfActive(isPlaying)
             return null
         }
         if (!onlineSourcePolicy.onSession(ownerPackage, meaningful)) return null
@@ -507,9 +536,13 @@ class MediaStateHub(
         val isOpenHeadunit = isOpenHeadunitPackage(ownerPackage)
         if (isOpenHeadunit) {
             reportedLostSources.remove(BridgeAudioSource.CPAA)
-            openHeadunitWasPlaying = state?.state == PlaybackState.STATE_PLAYING
+            val isPlaying = state?.state == PlaybackState.STATE_PLAYING
+            openHeadunitWasPlaying = isPlaying
+            if (isPlaying) {
+                openHeadunitLastPlayingRealtimeMs = android.os.SystemClock.elapsedRealtime()
+            }
         } else {
-            openHeadunitWasPlaying = null
+            clearOpenHeadunitPlayback()
         }
         repository.update { before ->
             val sameMedia = before.mediaId == mediaId && before.ownerPackage == ownerPackage

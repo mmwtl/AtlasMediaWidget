@@ -11,6 +11,7 @@ import com.mmwtl.atlasmediaapi.media.session.AndroidBackgroundPlayerStarter
 import com.mmwtl.atlasmediaapi.media.session.MediaSessionObserver
 import com.mmwtl.atlasmediaapi.settings.AtlasPreferences
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -28,7 +29,8 @@ class MediaBackendCoordinator(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) {
     companion object {
-        private const val OPEN_HEADUNIT_SESSION_STATE = "com.andrerinas.headunitrevived.SESSION_STATE"
+        internal val OPEN_HEADUNIT_SESSION_STATE_ACTIONS =
+            OPEN_HEADUNIT_MEDIA_SESSION_PACKAGES.mapTo(linkedSetOf()) { "$it.SESSION_STATE" }
         const val GRACE_PERIOD_MS = 30_000L
         const val RECONCILE_INTERVAL_MS = 10_000L
         val RECONNECT_DELAYS_MS = listOf(2_000L, 5_000L, 10_000L, 30_000L)
@@ -121,14 +123,25 @@ class MediaBackendCoordinator(
     private var openHeadunitReceiverRegistered = false
     private val openHeadunitReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (!isBackendStarted || activeBackendIsDemo || intent.action != OPEN_HEADUNIT_SESSION_STATE) return
-            when (intent.getStringExtra("state")) {
+            if (!isBackendStarted || activeBackendIsDemo || intent.action !in OPEN_HEADUNIT_SESSION_STATE_ACTIONS) return
+            val state = intent.getStringExtra("state")
+            val reason = intent.getStringExtra("reason")
+            Timber.i("Open Headunit session state=%s reason=%s action=%s", state, reason, intent.action)
+            when (state) {
                 "projecting" -> {
-                    if (activeLostSource == BridgeAudioSource.CPAA) activeSourceLossJob?.cancel()
+                    if (activeLostSource == BridgeAudioSource.CPAA) {
+                        activeSourceLossJob?.cancel()
+                        activeSourceLossJob = null
+                        activeLostSource = null
+                    }
                     stateHub.onOpenHeadunitProjecting()
+                    scope.launch {
+                        if (!isBackendStarted || activeBackendIsDemo) return@launch
+                        withContext(Dispatchers.IO) { sessionObserver.refreshActiveController() }
+                    }
                 }
                 "disconnected" -> stateHub.onOpenHeadunitDisconnected(
-                    settingsRestart = intent.getStringExtra("reason") == "settings_restart",
+                    settingsRestart = reason == "settings_restart",
                 )
             }
         }
@@ -220,10 +233,13 @@ class MediaBackendCoordinator(
         apiManager.init()
 
         openHeadunitReceiverRegistered = runCatching {
+            val filter = IntentFilter().apply {
+                OPEN_HEADUNIT_SESSION_STATE_ACTIONS.forEach(::addAction)
+            }
             ContextCompat.registerReceiver(
                 context,
                 openHeadunitReceiver,
-                IntentFilter(OPEN_HEADUNIT_SESSION_STATE),
+                filter,
                 ContextCompat.RECEIVER_EXPORTED,
             )
         }.onFailure { Timber.w(it, "Could not observe Open Headunit projection state") }.isSuccess
@@ -249,6 +265,7 @@ class MediaBackendCoordinator(
         defaultSourceJob = null
         activeSourceLossJob?.cancel()
         activeSourceLossJob = null
+        activeLostSource = null
         hasAppliedDefaultSource = false
 
         val wasDemoBackend = activeBackendIsDemo
@@ -261,7 +278,8 @@ class MediaBackendCoordinator(
         apiManager.unregisterServiceConnectionListener(serviceConnectionListener)
         oneOsAdapter.detach(notify = true)
         if (openHeadunitReceiverRegistered) {
-            context.unregisterReceiver(openHeadunitReceiver)
+            runCatching { context.unregisterReceiver(openHeadunitReceiver) }
+                .onFailure { Timber.w(it, "Could not unregister Open Headunit projection receiver") }
             openHeadunitReceiverRegistered = false
         }
         stateHub.resetOpenHeadunitProjection()
@@ -522,8 +540,7 @@ class MediaBackendCoordinator(
             targetSource.name,
             autoplay,
         )
-        activeLostSource = lostSource
-        activeSourceLossJob = scope.launch {
+        val lossJob = scope.launch(start = CoroutineStart.LAZY) {
             isApplyingDefaultSource = true
             try {
                 val switched = runAutoplay(autoplay) {
@@ -542,8 +559,15 @@ class MediaBackendCoordinator(
                 }
             } finally {
                 isApplyingDefaultSource = false
+                if (activeSourceLossJob === coroutineContext[Job]) {
+                    activeSourceLossJob = null
+                    activeLostSource = null
+                }
             }
         }
+        activeLostSource = lostSource
+        activeSourceLossJob = lossJob
+        lossJob.start()
     }
 
     private fun scheduleMediaCenterRetry(generation: Long) {

@@ -17,6 +17,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 class MediaStateHubTransitionTest {
@@ -232,6 +234,65 @@ class MediaStateHubTransitionTest {
             fixture.hub.onPlayerContentGone()
             fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
             assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+        }
+    }
+
+    @Test
+    fun `Open Headunit disconnect keeps autoplay across brief teardown pause but not long pause`() {
+        val losses = mutableListOf<Pair<BridgeAudioSource, Boolean>>()
+        val fixture = fixture { source, playing -> losses += source to playing }
+        withOpenHeadunit(fixture) { controller ->
+            fixture.hub.onOpenHeadunitProjecting()
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(200))
+            fixture.publishTrack(controller, PlaybackState.STATE_PAUSED)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(200))
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+
+            fixture.hub.onOpenHeadunitProjecting()
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(500))
+            fixture.publishTrack(controller, PlaybackState.STATE_PAUSED)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(3_000))
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+
+            assertEquals(listOf(BridgeAudioSource.CPAA to true, BridgeAudioSource.CPAA to false), losses)
+        }
+    }
+
+    @Test
+    fun `unrelated Open Headunit disconnect does not block later sessions or emit loss`() {
+        val losses = mutableListOf<Pair<BridgeAudioSource, Boolean>>()
+        val fixture = fixture { source, playing -> losses += source to playing }
+        withOpenHeadunit(fixture) { controller ->
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            assertEquals(BridgeAudioSource.CPAA.name, fixture.repository.snapshot().audioSource)
+            assertEquals("A track", fixture.repository.snapshot().title)
+            assertTrue(losses.isEmpty())
+        }
+    }
+
+    @Test
+    fun `explicit CPAA transition re-enables Open Headunit session after prior disconnect`() {
+        val fixture = fixture()
+        withOpenHeadunit(fixture) { controller ->
+            fixture.hub.onOpenHeadunitProjecting()
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+            fixture.hub.onMediaController(null)
+
+            fixture.hub.beginSourceTransition(
+                target = BridgeAudioSource.ONLINE,
+                displayTarget = BridgeAudioSource.CPAA,
+            )
+            fixture.hub.onSourceChanged(
+                MediaCenterConstant.AudioSource.AUDIO_SOURCE_ONLINE,
+                MediaCenterConstant.AppSource.UNKNOWN,
+            )
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            assertEquals(BridgeAudioSource.CPAA.name, fixture.repository.snapshot().audioSource)
+            assertEquals("A track", fixture.repository.snapshot().title)
         }
     }
 

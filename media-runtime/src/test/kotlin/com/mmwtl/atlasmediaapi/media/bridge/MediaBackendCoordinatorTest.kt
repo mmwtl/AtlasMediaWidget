@@ -86,4 +86,10 @@ class MediaBackendCoordinatorTest {
         assertFalse(isTimerActive)
         assertTrue(hasApplied)
     }
+
+    @Test
+    fun `Open Headunit session state actions cover all supported packages`() {
+        val expected = OPEN_HEADUNIT_MEDIA_SESSION_PACKAGES.map { "$it.SESSION_STATE" }.toSet()
+        assertEquals(expected, MediaBackendCoordinator.OPEN_HEADUNIT_SESSION_STATE_ACTIONS)
+    }
 }
