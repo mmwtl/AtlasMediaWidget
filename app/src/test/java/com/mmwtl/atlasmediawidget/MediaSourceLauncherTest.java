@@ -65,6 +65,20 @@ public class MediaSourceLauncherTest {
         assertNull(shadowOf(app).getNextStartedActivity());
     }
 
+    @Test
+    public void openHeadunitCpaaLaunchesOpenHeadunitAppInsteadOfCarPlayBroadcast() {
+        Application app = RuntimeEnvironment.getApplication();
+        String ownerPackage = "com.geely.headunitrevived";
+        installLauncherActivity(app, ownerPackage);
+
+        assertTrue(new MediaSourceLauncher(app).open(snapshot(MediaSource.Id.CPAA, ownerPackage), ""));
+
+        Intent started = shadowOf(app).getNextStartedActivity();
+        assertEquals(ownerPackage, started.getComponent().getPackageName());
+        assertTrue(shadowOf(app).getBroadcastIntents().stream()
+                .noneMatch(intent -> "com.autolink.requestUI".equals(intent.getAction())));
+    }
+
     private static void installLauncherActivity(Application app, String packageName) {
         ComponentName component = new ComponentName(packageName, packageName + ".Main");
         var packageManager = shadowOf(app.getPackageManager());
