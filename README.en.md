@@ -107,8 +107,8 @@ the background until you pick your own. The overlay uses the night colours.
   panel fine-tuning is collapsed by default;
 - a custom set of up to six source tiles: remove unused sources and add several Android
   players; a player tile carries the app's name and switches Online to that player;
-- default source, startup delay, autoplay and source-loss behavior controls; startup can wait for
-  an internet connection;
+- default source, startup delay, autoplay and source-loss behavior controls; startup autoplay can wait for
+  an HTTPS response from ya.ru;
 - Online player selection, optional switch to Online before session playback and background
   playback start without opening the player when the player supports it; otherwise the player opens
   and can be minimized automatically;

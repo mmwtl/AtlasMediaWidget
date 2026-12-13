@@ -1094,7 +1094,7 @@ class DiagnosticActivity : Activity() {
             appendLine(
                 "Startup waits for internet: ${coordinator.preferences.startupWaitForInternet} " +
                     "(up to ${coordinator.preferences.startupInternetTimeoutSec}s); " +
-                    "validated internet now: ${InternetAvailability.isValidated(this@DiagnosticActivity)}",
+                    "startup probe: HTTPS HEAD ya.ru; Android validation now: ${InternetAvailability.isValidated(this@DiagnosticActivity)}",
             )
             appendLine("Autoplay on startup: ${coordinator.preferences.defaultAudioSourceAutoplayOnStartup}")
             appendLine("Auto-switch on source lost: ${coordinator.preferences.autoSwitchToDefaultOnSourceLost}")

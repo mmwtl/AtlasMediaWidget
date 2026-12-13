@@ -489,11 +489,10 @@ class MediaBackendCoordinator(
 
     private suspend fun awaitStartupInternet(targetDescription: String): Boolean {
         val timeoutMs = preferences.startupInternetTimeoutSec * 1_000L
-        if (InternetAvailability.isValidated(context)) return true
-        Timber.i("Startup media action for %s waits up to %d ms for internet", targetDescription, timeoutMs)
-        val online = StartupInternetGate.await(timeoutMs) { InternetAvailability.isValidated(context) }
+        Timber.i("Startup media action for %s waits up to %d ms for ya.ru", targetDescription, timeoutMs)
+        val online = StartupInternetGate.await(timeoutMs, hasInternet = InternetAvailability::isReachable)
         if (online) {
-            Timber.i("Internet is available; continuing startup media action for %s", targetDescription)
+            Timber.i("ya.ru responded; continuing startup media action for %s", targetDescription)
         } else {
             Timber.w("Startup media action for %s skipped: no internet within %d ms", targetDescription, timeoutMs)
         }
