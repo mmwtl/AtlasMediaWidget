@@ -1,6 +1,10 @@
 package com.mmwtl.atlasmediaapi.media.bridge
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
 import com.geely.lib.oneosapi.OneOSApiManager
 import com.geely.lib.oneosapi.listener.ServiceConnectionListener
 import com.mmwtl.atlasmediaapi.media.session.AndroidBackgroundPlayerStarter
@@ -24,6 +28,7 @@ class MediaBackendCoordinator(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) {
     companion object {
+        private const val OPEN_HEADUNIT_SESSION_STATE = "com.andrerinas.headunitrevived.SESSION_STATE"
         const val GRACE_PERIOD_MS = 30_000L
         const val RECONCILE_INTERVAL_MS = 10_000L
         val RECONNECT_DELAYS_MS = listOf(2_000L, 5_000L, 10_000L, 30_000L)
@@ -112,6 +117,22 @@ class MediaBackendCoordinator(
     private var mediaCenterRetryJob: Job? = null
     private var defaultSourceJob: Job? = null
     private var activeSourceLossJob: Job? = null
+    private var activeLostSource: BridgeAudioSource? = null
+    private var openHeadunitReceiverRegistered = false
+    private val openHeadunitReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!isBackendStarted || activeBackendIsDemo || intent.action != OPEN_HEADUNIT_SESSION_STATE) return
+            when (intent.getStringExtra("state")) {
+                "projecting" -> {
+                    if (activeLostSource == BridgeAudioSource.CPAA) activeSourceLossJob?.cancel()
+                    stateHub.onOpenHeadunitProjecting()
+                }
+                "disconnected" -> stateHub.onOpenHeadunitDisconnected(
+                    settingsRestart = intent.getStringExtra("reason") == "settings_restart",
+                )
+            }
+        }
+    }
     private var hasAppliedDefaultSource = false
     private var isBackendStarted = false
     private var activeBackendIsDemo = false
@@ -198,6 +219,14 @@ class MediaBackendCoordinator(
         apiManager.registerServiceConnectionListener(serviceConnectionListener)
         apiManager.init()
 
+        openHeadunitReceiverRegistered = runCatching {
+            ContextCompat.registerReceiver(
+                context,
+                openHeadunitReceiver,
+                IntentFilter(OPEN_HEADUNIT_SESSION_STATE),
+                ContextCompat.RECEIVER_EXPORTED,
+            )
+        }.onFailure { Timber.w(it, "Could not observe Open Headunit projection state") }.isSuccess
         sessionObserver.start()
         carPlayBridge.start()
         if (preferences.defaultAudioSource == BridgeAudioSource.ONLINE.name) {
@@ -231,6 +260,11 @@ class MediaBackendCoordinator(
 
         apiManager.unregisterServiceConnectionListener(serviceConnectionListener)
         oneOsAdapter.detach(notify = true)
+        if (openHeadunitReceiverRegistered) {
+            context.unregisterReceiver(openHeadunitReceiver)
+            openHeadunitReceiverRegistered = false
+        }
+        stateHub.resetOpenHeadunitProjection()
         sessionObserver.stop()
         carPlayBridge.stop()
         apiManager.release()
@@ -488,6 +522,7 @@ class MediaBackendCoordinator(
             targetSource.name,
             autoplay,
         )
+        activeLostSource = lostSource
         activeSourceLossJob = scope.launch {
             isApplyingDefaultSource = true
             try {
