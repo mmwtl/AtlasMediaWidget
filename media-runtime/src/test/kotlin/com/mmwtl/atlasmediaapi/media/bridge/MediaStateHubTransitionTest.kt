@@ -17,6 +17,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 class MediaStateHubTransitionTest {
@@ -235,6 +237,195 @@ class MediaStateHubTransitionTest {
         }
     }
 
+    @Test
+    fun `Open Headunit disconnect keeps autoplay across brief teardown pause after long playback but not long pause`() {
+        val losses = mutableListOf<Pair<BridgeAudioSource, Boolean>>()
+        val fixture = fixture { source, playing -> losses += source to playing }
+        withOpenHeadunit(fixture) { controller ->
+            fixture.hub.onOpenHeadunitProjecting()
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            // Continuous playback for 30s without intermediate callbacks, then brief stop on USB pull.
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(30))
+            fixture.publishTrack(controller, PlaybackState.STATE_STOPPED)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(100))
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+
+            // Repeated STOPPED callbacks must not extend the 2.5s window.
+            fixture.hub.onOpenHeadunitProjecting()
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(10))
+            fixture.publishTrack(controller, PlaybackState.STATE_PAUSED)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(2_000))
+            fixture.publishTrack(controller, PlaybackState.STATE_STOPPED)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(1_000))
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+
+            assertEquals(listOf(BridgeAudioSource.CPAA to true, BridgeAudioSource.CPAA to false), losses)
+        }
+    }
+
+    @Test
+    fun `unrelated Open Headunit disconnect does not block later sessions or emit loss`() {
+        val losses = mutableListOf<Pair<BridgeAudioSource, Boolean>>()
+        val fixture = fixture { source, playing -> losses += source to playing }
+        withOpenHeadunit(fixture) { controller ->
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            assertEquals(BridgeAudioSource.CPAA.name, fixture.repository.snapshot().audioSource)
+            assertEquals("A track", fixture.repository.snapshot().title)
+            assertTrue(losses.isEmpty())
+        }
+    }
+
+    @Test
+    fun `explicit CPAA transition re-enables Open Headunit session after prior disconnect`() {
+        val fixture = fixture()
+        withOpenHeadunit(fixture) { controller ->
+            fixture.hub.onOpenHeadunitProjecting()
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+            fixture.hub.onMediaController(null)
+
+            fixture.hub.beginSourceTransition(
+                target = BridgeAudioSource.ONLINE,
+                displayTarget = BridgeAudioSource.CPAA,
+            )
+            fixture.hub.onSourceChanged(
+                MediaCenterConstant.AudioSource.AUDIO_SOURCE_ONLINE,
+                MediaCenterConstant.AppSource.UNKNOWN,
+            )
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            assertEquals(BridgeAudioSource.CPAA.name, fixture.repository.snapshot().audioSource)
+            assertEquals("A track", fixture.repository.snapshot().title)
+        }
+    }
+
+    @Test
+    fun `paused background player before Open Headunit disconnect does not suppress loss while playing player does`() {
+        val losses = mutableListOf<Pair<BridgeAudioSource, Boolean>>()
+        val fixture = fixture { source, playing -> losses += source to playing }
+        val context = RuntimeEnvironment.getApplication()
+        val otherSession = MediaSession(context, "Other player")
+        try {
+            val otherController = MediaController(context, otherSession.sessionToken)
+            shadowOf(otherController).setPackageName("ru.yandex.music")
+            withOpenHeadunit(fixture) { ohuController ->
+                fixture.hub.onOpenHeadunitProjecting()
+                fixture.publishTrack(ohuController, PlaybackState.STATE_PLAYING)
+                // Dormant paused background player takes over before OHU disconnect broadcast arrives.
+                fixture.publishTrack(otherController, PlaybackState.STATE_PAUSED)
+                fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+                assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+
+                // Actively playing another player transfers ownership away from OHU.
+                fixture.hub.onOpenHeadunitProjecting()
+                fixture.publishTrack(ohuController, PlaybackState.STATE_PLAYING)
+                fixture.publishTrack(otherController, PlaybackState.STATE_PLAYING)
+                fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+                assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+            }
+        } finally {
+            otherSession.release()
+        }
+    }
+
+    @Test
+    fun `transient unknown OneOS source does not clear Open Headunit ownership`() {
+        val losses = mutableListOf<Pair<BridgeAudioSource, Boolean>>()
+        val fixture = fixture { source, playing -> losses += source to playing }
+        withOpenHeadunit(fixture) { controller ->
+            fixture.hub.onOpenHeadunitProjecting()
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            fixture.hub.onSourceChanged(
+                MediaCenterConstant.AudioSource.AUDIO_SOURCE_UNKNOWN,
+                MediaCenterConstant.AppSource.UNKNOWN,
+            )
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+            assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+        }
+    }
+
+    @Test
+    fun `background paused player vanishing before Open Headunit disconnect does not emit false ONLINE loss`() {
+        val losses = mutableListOf<Pair<BridgeAudioSource, Boolean>>()
+        val fixture = fixture { source, playing -> losses += source to playing }
+        val context = RuntimeEnvironment.getApplication()
+        val otherSession = MediaSession(context, "Dormant player")
+        try {
+            val otherController = MediaController(context, otherSession.sessionToken)
+            shadowOf(otherController).setPackageName("ru.yandex.music")
+            withOpenHeadunit(fixture) { ohuController ->
+                fixture.hub.onOpenHeadunitProjecting()
+                fixture.publishTrack(ohuController, PlaybackState.STATE_PLAYING)
+                fixture.publishTrack(otherController, PlaybackState.STATE_PAUSED)
+                fixture.hub.onMediaController(null)
+                assertTrue(losses.isEmpty())
+
+                fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+                assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+            }
+        } finally {
+            otherSession.release()
+        }
+    }
+
+    @Test
+    fun `spontaneous OneOS switch to BT shortly before OHU disconnect preserves autoplay but expired switch does not`() {
+        val losses = mutableListOf<Pair<BridgeAudioSource, Boolean>>()
+        val fixture = fixture { source, playing -> losses += source to playing }
+        withOpenHeadunit(fixture) { controller ->
+            fixture.hub.onOpenHeadunitProjecting()
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            fixture.hub.onSourceChanged(
+                MediaCenterConstant.AudioSource.AUDIO_SOURCE_BT,
+                MediaCenterConstant.AppSource.UNKNOWN,
+            )
+            ShadowSystemClock.advanceBy(Duration.ofMillis(200))
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+            assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+
+            fixture.hub.onSourceChanged(
+                MediaCenterConstant.AudioSource.AUDIO_SOURCE_ONLINE,
+                MediaCenterConstant.AppSource.UNKNOWN,
+            )
+            fixture.hub.onOpenHeadunitProjecting()
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            fixture.hub.onSourceChanged(
+                MediaCenterConstant.AudioSource.AUDIO_SOURCE_BT,
+                MediaCenterConstant.AppSource.UNKNOWN,
+            )
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
+            fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
+            assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+        }
+    }
+
+    @Test
+    fun `Open Headunit fallback disconnect fires when session vanishes without broadcast and allows later session`() {
+        val losses = mutableListOf<Pair<BridgeAudioSource, Boolean>>()
+        var vanishedCallbacks = 0
+        val fixture = fixture(
+            onActiveSourceLost = { source, playing -> losses += source to playing },
+            onOpenHeadunitSessionVanished = { vanishedCallbacks++ },
+        )
+        withOpenHeadunit(fixture) { controller ->
+            fixture.hub.onOpenHeadunitProjecting()
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            fixture.hub.onMediaController(null)
+            assertEquals(1, vanishedCallbacks)
+            assertTrue(losses.isEmpty())
+
+            fixture.hub.onOpenHeadunitDisconnectFallback()
+            assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+
+            // Even if the next `projecting` broadcast is missed, a session arriving after the guard window is accepted.
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(4))
+            fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            assertEquals(BridgeAudioSource.CPAA.name, fixture.repository.snapshot().audioSource)
+            assertEquals("A track", fixture.repository.snapshot().title)
+        }
+    }
+
     private fun withOpenHeadunit(fixture: Fixture, block: (MediaController) -> Unit) {
         fixture.hub.onBackendConnected(
             MediaCenterConstant.AudioSource.AUDIO_SOURCE_ONLINE,
@@ -268,6 +459,7 @@ class MediaStateHubTransitionTest {
     )
 
     private fun fixture(
+        onOpenHeadunitSessionVanished: () -> Unit = {},
         onActiveSourceLost: (BridgeAudioSource, Boolean) -> Unit = { _, _ -> },
     ): Fixture {
         val context = RuntimeEnvironment.getApplication()
@@ -280,6 +472,7 @@ class MediaStateHubTransitionTest {
                 CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
             ),
             onActiveSourceLost = onActiveSourceLost,
+            onOpenHeadunitSessionVanished = onOpenHeadunitSessionVanished,
         )
         return Fixture(repository, hub)
     }

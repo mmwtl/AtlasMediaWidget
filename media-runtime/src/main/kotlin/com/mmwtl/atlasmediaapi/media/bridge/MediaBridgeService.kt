@@ -284,6 +284,7 @@ class MediaBridgeService : Service() {
         // A newer user command replaces a source switch that is still waiting for its player or
         // for its turn; admit before launching so the order of arrival decides.
         val admitted = coordinator.commandGate.admit()
+        coordinator.onUserCommandReceived()
         scope.launch(Dispatchers.IO) {
             val executed = try {
                 coordinator.commandGate.run(

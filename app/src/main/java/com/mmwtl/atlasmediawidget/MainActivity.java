@@ -2805,9 +2805,8 @@ public final class MainActivity extends ScaledActivity {
         startupInternetSwitch = mediaSwitch(startup, "Ждать подключения к интернету", 12,
                 MediaBridgeContract.K_STARTUP_WAIT_FOR_INTERNET);
         TextView internetNote = text("Работает вместе с автовоспроизведением: переключение и "
-                        + "запуск при старте начнутся, только когда появится интернет (Wi-Fi, "
-                        + "точка доступа телефона или связь машины). Если за отведённое время его "
-                        + "нет, автозапуск пропускается.",
+                        + "запуск при старте начнутся после ответа ya.ru по HTTPS. "
+                        + "Если сайт не ответит за отведённое время, автозапуск пропускается.",
                 13, Ui.SECONDARY, Typeface.NORMAL);
         LinearLayout.LayoutParams internetNoteParams = fullWrap();
         internetNoteParams.topMargin = Ui.dp(this, 4);

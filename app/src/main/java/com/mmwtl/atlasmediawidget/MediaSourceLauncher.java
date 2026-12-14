@@ -4,9 +4,17 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 
+import java.util.Set;
+
 final class MediaSourceLauncher {
     private static final String OEM_MEDIA_PACKAGE = "com.tencent.wecarflow";
     private static final String CARPLAY_SERVICE_PACKAGE = "com.autolink.carplay";
+    private static final Set<String> OPEN_HEADUNIT_PACKAGES = Set.of(
+            "com.geely.headunitrevived",
+            "com.andrerinas.headunitrevived.geely",
+            "com.andrerinas.headunitrevived",
+            "com.andrerinas.openheadunit"
+    );
     private static final int CARPLAY_NOW_PLAYING = 2;
     private static final String OEM_JUMP_VIEW = "jumpView";
 
@@ -58,6 +66,9 @@ final class MediaSourceLauncher {
             return launchMusicSelector();
         }
         if (source == MediaSource.Id.CPAA) {
+            if (isOpenHeadunitPackage(snapshot.ownerPackage)) {
+                return launchPackage(snapshot.ownerPackage);
+            }
             // CarPlayService opens the requested screen through the active iPhone session.
             Intent request = new Intent("com.autolink.requestUI")
                     .setPackage(CARPLAY_SERVICE_PACKAGE)
@@ -92,6 +103,10 @@ final class MediaSourceLauncher {
             case USB -> "usb";
             default -> "";
         };
+    }
+
+    private static boolean isOpenHeadunitPackage(String packageName) {
+        return packageName != null && OPEN_HEADUNIT_PACKAGES.contains(packageName);
     }
 
     private boolean launchMusicSelector() {
