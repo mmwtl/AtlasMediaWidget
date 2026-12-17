@@ -50,13 +50,16 @@ final class MediaSourceLauncher {
     }
 
     static boolean needsConfiguredPlayer(MediaSnapshot snapshot) {
-        return snapshot != null && snapshot.audioSource.displayId() == MediaSource.Id.ONLINE
+        return snapshot != null
+                && MediaSource.selectedId(snapshot.audioSource, snapshot.sources).displayId()
+                        == MediaSource.Id.ONLINE
                 && snapshot.ownerPackage.isBlank();
     }
 
     boolean open(MediaSnapshot snapshot, String configuredOnlinePackage) {
         if (snapshot == null) return false;
-        MediaSource.Id source = snapshot.audioSource.displayId();
+        MediaSource.Id source = MediaSource.selectedId(snapshot.audioSource, snapshot.sources)
+                .displayId();
         if (!canOpen(source)) return false;
         if (source == MediaSource.Id.ONLINE) {
             if (!snapshot.ownerPackage.isBlank() && launchPackage(snapshot.ownerPackage)) return true;
@@ -105,7 +108,7 @@ final class MediaSourceLauncher {
         };
     }
 
-    private static boolean isOpenHeadunitPackage(String packageName) {
+    static boolean isOpenHeadunitPackage(String packageName) {
         return packageName != null && OPEN_HEADUNIT_PACKAGES.contains(packageName);
     }
 

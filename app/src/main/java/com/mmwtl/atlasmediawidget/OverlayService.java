@@ -65,6 +65,7 @@ public final class OverlayService extends Service
     private final Map<Integer, Long> widgetProgressSeconds = new HashMap<>();
     private Bitmap currentArtwork;
     private OneOsStatusBarScene statusBarScene;
+    private SystemUiMediaPublisher systemUiMediaPublisher;
     private long lastWidgetSnapshotAt;
     private long lastWidgetReconciliationAt;
     private List<?> widgetRenderKey;
@@ -314,6 +315,7 @@ public final class OverlayService extends Service
         mediaSourceLauncher = new MediaSourceLauncher(this);
         bridge = new MediaBridgeClient(this, this);
         statusBarScene = new OneOsStatusBarScene(this);
+        systemUiMediaPublisher = new SystemUiMediaPublisher(this);
         createNotificationChannel();
         Notification notification = buildNotification(0);
         if (Build.VERSION.SDK_INT >= 34) {
@@ -466,9 +468,9 @@ public final class OverlayService extends Service
     }
 
     /**
-     * Launcher gestures: the card's transport path, only on a connected running service.
-     * Returns the command reported back to AtlasLauncher (PLAY, PAUSE, NEXT or PREVIOUS), or null
-     * when the command was dropped.
+     * Launcher gestures and SystemUI status bar controls: the card's transport and source-open
+     * paths, only on a connected running service. Returns the command reported back to the caller
+     * (PLAY, PAUSE, NEXT, PREVIOUS or OPEN), or null when the command was dropped.
      */
     String executeLauncherCommand(String command) {
         MediaSnapshot snapshot = reducer.visibleSnapshot(SystemClock.elapsedRealtime());
@@ -476,6 +478,9 @@ public final class OverlayService extends Service
             AppLog.info("Launcher media command " + command + " ignored: bridge=" + bridgeState
                     + " snapshot=" + (snapshot != null));
             return null;
+        }
+        if ("OPEN".equals(command)) {
+            return executeLauncherOpen(snapshot);
         }
         String transport = supportedTransportCommand(command, snapshot);
         if (transport == null) {
@@ -486,6 +491,23 @@ public final class OverlayService extends Service
         AppLog.info("Launcher media command " + command + " -> " + transport);
         onCommand(transport);
         return LauncherMediaCommandReceiver.reported(transport, snapshot.isPlaying());
+    }
+
+    private String executeLauncherOpen(MediaSnapshot snapshot) {
+        MediaSource.Id source = MediaSource.selectedId(snapshot.audioSource, snapshot.sources);
+        if (!MediaSourceLauncher.canOpen(source)) {
+            AppLog.info("Launcher media command OPEN unsupported by " + source);
+            return null;
+        }
+        AppLog.info("Launcher media command OPEN -> " + source);
+        cardSuppression.suppress(SystemClock.elapsedRealtime(), 1_500L);
+        if (!MediaSourceLauncher.needsConfiguredPlayer(snapshot)) {
+            return mediaSourceLauncher.open(snapshot, "") ? "OPEN" : null;
+        }
+        mediaSourceLauncher.open(snapshot, bridge, opened -> {
+            if (!opened) AppLog.info("Launcher media command OPEN failed for " + source);
+        });
+        return "OPEN";
     }
 
     /** Maps PLAY_PAUSE like the card button; null when the snapshot lacks the capability. */
@@ -727,6 +749,7 @@ public final class OverlayService extends Service
         hideCardImmediately();
         if (bridge != null) bridge.stop();
         if (statusBarScene != null) statusBarScene.shutdown();
+        if (systemUiMediaPublisher != null) systemUiMediaPublisher.publishInactive();
         if (artworkLoader != null) {
             expectedArtworkToken = artworkLoader.shutdown();
         }
@@ -873,6 +896,10 @@ public final class OverlayService extends Service
         }
         renderCurrent();
         updateStatusBar();
+        if (state == MediaBridgeClient.State.DISCONNECTED
+                || state == MediaBridgeClient.State.INCOMPATIBLE) {
+            publishSystemUiMediaState();
+        }
         scheduleSnapshotReconcile();
         if (card != null && !detail.isBlank()) {
             card.showTransientStatus(detail, state != MediaBridgeClient.State.CONNECTED);
@@ -901,6 +928,7 @@ public final class OverlayService extends Service
         loadArtwork(snapshot);
         renderCurrent();
         updateStatusBar();
+        publishSystemUiMediaState();
         scheduleSnapshotReconcile();
     }
 
@@ -1372,6 +1400,14 @@ public final class OverlayService extends Service
         statusBarScene.update(StatusBarScene.text(reducer.isConnected()
                         ? reducer.visibleSnapshot(SystemClock.elapsedRealtime()) : null,
                 prefs.statusBarFormat(), OneOsStatusBarScene::fitToPill));
+    }
+
+    private void publishSystemUiMediaState() {
+        if (systemUiMediaPublisher == null) return;
+        boolean connected = !destroyed && reducer.isConnected();
+        MediaSnapshot visible = connected
+                ? reducer.visibleSnapshot(SystemClock.elapsedRealtime()) : null;
+        systemUiMediaPublisher.publish(visible, connected);
     }
 
     private void scheduleSnapshotReconcile() {

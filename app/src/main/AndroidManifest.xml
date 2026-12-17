@@ -131,8 +131,17 @@
             android:exported="false"
             android:grantUriPermissions="true" />
 
-        <!-- AtlasLauncher transport gestures; play/pause/next/previous only, no permission:
-             any app can already send these as media keys. -->
+        <!-- Read-only active media state for AtlasLauncher's custom SystemUI status bar
+             (com.android.systemui / com.ecarx.systemui.plugin); no permission because debug
+             builds are signed with different keys and only current media metadata is exposed. -->
+        <provider
+            android:name=".MediaStateProvider"
+            android:authorities="${applicationId}.media"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
+
+        <!-- AtlasLauncher transport gestures and SystemUI status bar media controls
+             (play/pause/next/previous/open), no permission: debug builds use different keys. -->
         <receiver
             android:name=".LauncherMediaCommandReceiver"
             android:exported="true">

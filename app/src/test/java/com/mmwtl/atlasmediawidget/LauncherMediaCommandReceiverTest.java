@@ -10,9 +10,11 @@ public class LauncherMediaCommandReceiverTest {
         assertEquals("PLAY_PAUSE", LauncherMediaCommandReceiver.command("PLAY_PAUSE"));
         assertEquals("NEXT", LauncherMediaCommandReceiver.command("NEXT"));
         assertEquals("PREVIOUS", LauncherMediaCommandReceiver.command("PREVIOUS"));
+        assertEquals("OPEN", LauncherMediaCommandReceiver.command("OPEN"));
         assertNull(LauncherMediaCommandReceiver.command(null));
         assertNull(LauncherMediaCommandReceiver.command(""));
         assertNull(LauncherMediaCommandReceiver.command("next"));
+        assertNull(LauncherMediaCommandReceiver.command("open"));
         assertNull(LauncherMediaCommandReceiver.command("PLAY"));
         assertNull(LauncherMediaCommandReceiver.command("SEEK_TO"));
         assertNull(LauncherMediaCommandReceiver.command("SET_SOURCE"));
@@ -25,5 +27,7 @@ public class LauncherMediaCommandReceiverTest {
         assertEquals("PAUSE", LauncherMediaCommandReceiver.reported("PAUSE", false));
         assertEquals("NEXT", LauncherMediaCommandReceiver.reported("NEXT", true));
         assertEquals("PREVIOUS", LauncherMediaCommandReceiver.reported("PREVIOUS", false));
+        assertEquals("OPEN", LauncherMediaCommandReceiver.reported("OPEN", true));
+        assertEquals("OPEN", LauncherMediaCommandReceiver.reported("OPEN", false));
     }
 }
