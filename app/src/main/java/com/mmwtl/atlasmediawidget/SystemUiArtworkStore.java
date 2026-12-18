@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
+import android.os.Binder;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -153,7 +154,19 @@ final class SystemUiArtworkStore {
 
     private static InputStream openSource(Context context, ArtworkRef artwork) throws IOException {
         return switch (artwork.kind) {
-            case CONTENT_URI -> context.getContentResolver().openInputStream(Uri.parse(artwork.value));
+            case CONTENT_URI -> {
+                Uri uri = Uri.parse(artwork.value);
+                if (!(context.getPackageName() + ".fileprovider").equals(uri.getAuthority())) {
+                    yield context.getContentResolver().openInputStream(uri);
+                }
+                // A nested call to our private FileProvider would otherwise inherit SystemUI's UID.
+                long identity = Binder.clearCallingIdentity();
+                try {
+                    yield context.getContentResolver().openInputStream(uri);
+                } finally {
+                    Binder.restoreCallingIdentity(identity);
+                }
+            }
             case FILE -> new FileInputStream(artwork.value);
             case ASSET -> context.getAssets().open(artwork.value);
             case NONE -> null;
