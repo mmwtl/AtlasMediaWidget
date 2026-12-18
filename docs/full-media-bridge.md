@@ -332,16 +332,19 @@ and revision writes; multiple preference files are not a single disk transaction
 ## 9. Команды от AtlasLauncher / AtlasLauncher Commands
 
 ### [RU]
-Жесты AtlasLauncher (`com.geely.atlaslauncher`) управляют воспроизведением через явный broadcast
-в приложение Widget, потому что `AudioManager.dispatchMediaKeyEvent` на ГУ не работает
-(наблюдение на ГУ).
+Жесты AtlasLauncher (`com.geely.atlaslauncher`) и кастомный статус-бар / медиапопап SystemUI
+управляют воспроизведением через явный broadcast в приложение Widget, потому что
+`AudioManager.dispatchMediaKeyEvent` на ГУ не работает (наблюдение на ГУ).
 
 - `setPackage("com.mmwtl.atlasmediawidget")`, action
   `com.mmwtl.atlasmediawidget.action.MEDIA_COMMAND`;
-- extra `command` (String): `PLAY_PAUSE`, `NEXT`, `PREVIOUS` или `OPEN`; другие значения игнорируются;
+- extra `command` (String): `PLAY_PAUSE`, `NEXT`, `PREVIOUS`, `OPEN` или `SEEK_TO`; другие значения
+  игнорируются;
+- для `SEEK_TO` обязателен extra `position_ms` (`long >= 0`); при отсутствии, неверном типе или
+  отрицательном значении команда отбрасывается;
 - `LauncherMediaCommandReceiver` экспортирован без permission и работает в основном процессе
-  рядом с `OverlayService`. Он открывает только play/pause/next/prev/open; signature-разрешение не
-  используется, потому что debug-сборки лаунчера и виджета подписаны разными ключами.
+  рядом с `OverlayService`. Он открывает только play/pause/next/prev/open/seek; signature-разрешение
+  не используется, потому что debug-сборки лаунчера и виджета подписаны разными ключами.
 
 Команда выполняется только запущенной `OverlayService` с подключённым `MediaBridgeClient` и
 непустым снимком. Иначе она тихо отбрасывается (запись в лог): служба не запускается, Bridge не
@@ -350,6 +353,10 @@ and revision writes; multiple preference files are not a single disk transaction
 уходят тем же путём, что и кнопки карточки, включая навигацию по сохранённым станциям радио.
 `OPEN` открывает активный источник через `MediaSourceLauncher` тем же путём, что и нажатие на
 карточку (включая штатные FM/BT/USB, CarPlay/Open Headunit и Android-плееры).
+`SEEK_TO` требует известную положительную длительность (`duration > 0`) и бит `CAP_SEEK` в маске
+`capabilities` текущего снимка (как `can_seek`), ограничивает `position_ms` диапазоном
+`[0, duration]` и отправляет `SEEK_TO` в Bridge (в режиме AppWidget дополнительно обновляет
+локальную проекцию прогресса виджетов).
 Команда, которой нет в маске `capabilities` текущего источника (или неподдерживаемый источник для
 `OPEN`), отбрасывается, как и в режиме AppWidget. Результат транспортной команды подтверждает
 только следующий снимок.
@@ -357,77 +364,143 @@ and revision writes; multiple preference files are not a single disk transaction
 Ответ лаунчеру: AtlasLauncher отправляет broadcast через `sendOrderedBroadcast` с result receiver
 и пустым начальным result data. Если команда отправлена в Bridge или источник открыт, приёмник при
 `isOrderedBroadcast()` записывает в result data фактическую команду: `PLAY`, `PAUSE`, `NEXT`,
-`PREVIOUS` или `OPEN`. `TOGGLE` сообщается как `PAUSE`, если снимок играл (`isPlaying()`), иначе
-`PLAY`; навигация по сохранённым станциям радио сообщается исходными `NEXT`/`PREVIOUS`. Отброшенная
-команда (служба не запущена, Bridge не подключён, нет снимка или capability) оставляет result data
-пустым (null), и лаунчер показывает «Недоступно». Ответ означает доставку команды, а не
-подтверждённый результат воспроизведения. Обычный (неупорядоченный) broadcast по-прежнему
-принимается без ответа.
+`PREVIOUS`, `OPEN` или `SEEK_TO`. `TOGGLE` сообщается как `PAUSE`, если снимок играл
+(`isPlaying()`), иначе `PLAY`; навигация по сохранённым станциям радио сообщается исходными
+`NEXT`/`PREVIOUS`. Отброшенная команда (служба не запущена, Bridge не подключён, нет снимка,
+неверный `position_ms` или нет capability) оставляет result data пустым (null), и лаунчер
+показывает «Недоступно». Ответ означает доставку команды, а не подтверждённый результат
+воспроизведения. Обычный (неупорядоченный) broadcast по-прежнему принимается без ответа.
 
 ### [EN]
-AtlasLauncher (`com.geely.atlaslauncher`) gestures and the custom SystemUI status bar send an
-explicit broadcast to package `com.mmwtl.atlasmediawidget` with action
+AtlasLauncher (`com.geely.atlaslauncher`) gestures and the custom SystemUI status bar / media popup
+send an explicit broadcast to package `com.mmwtl.atlasmediawidget` with action
 `com.mmwtl.atlasmediawidget.action.MEDIA_COMMAND` and a String extra `command` of `PLAY_PAUSE`,
-`NEXT`, `PREVIOUS` or `OPEN`; other values are ignored. The exported, permissionless
-`LauncherMediaCommandReceiver` runs in the main process and forwards the command to the running
-`OverlayService` only while its existing `MediaBridgeClient` is connected and a snapshot is
-present; otherwise it drops the command without starting the service, rebinding the Bridge or
-showing UI. `PLAY_PAUSE` maps through `PlayPauseActionPolicy` like the card button; `OPEN` opens
-the active source through `MediaSourceLauncher` like tapping the card; commands outside the current
-capability mask are dropped, as in AppWidget mode.
+`NEXT`, `PREVIOUS`, `OPEN` or `SEEK_TO`; other values are ignored. `SEEK_TO` requires a
+non-negative `long` extra `position_ms` (missing, wrong-type or negative values are dropped). The
+exported, permissionless `LauncherMediaCommandReceiver` runs in the main process and forwards the
+command to the running `OverlayService` only while its existing `MediaBridgeClient` is connected
+and a snapshot is present; otherwise it drops the command without starting the service, rebinding
+the Bridge or showing UI. `PLAY_PAUSE` maps through `PlayPauseActionPolicy` like the card button;
+`OPEN` opens the active source through `MediaSourceLauncher` like tapping the card; `SEEK_TO`
+requires `duration > 0` and `CAP_SEEK`, clamps `position_ms` to `[0, duration]`, and dispatches
+`SEEK_TO` to the Bridge; commands outside the current capability mask are dropped, as in AppWidget
+mode.
 
 Reply: AtlasLauncher sends the broadcast with `sendOrderedBroadcast`, a result receiver and empty
 initial result data. When the command was sent to the Bridge or the source was opened, the receiver
 calls `setResultData` (only if `isOrderedBroadcast()`) with the command actually sent: `PLAY`,
-`PAUSE`, `NEXT`, `PREVIOUS` or `OPEN`. `TOGGLE` is reported as `PAUSE` when the snapshot was
-playing (`isPlaying()`), otherwise `PLAY`; saved radio station navigation reports the original
-`NEXT`/`PREVIOUS`. A dropped command (service not running, Bridge disconnected, no snapshot or
-capability) leaves the result data null, and the launcher shows it as unavailable. The reply
-means delivery, not a confirmed playback result. A plain unordered broadcast is still accepted
-without a reply.
+`PAUSE`, `NEXT`, `PREVIOUS`, `OPEN` or `SEEK_TO`. `TOGGLE` is reported as `PAUSE` when the
+snapshot was playing (`isPlaying()`), otherwise `PLAY`; saved radio station navigation reports the
+original `NEXT`/`PREVIOUS`. A dropped command (service not running, Bridge disconnected, no
+snapshot, invalid `position_ms` or missing capability) leaves the result data null, and the
+launcher shows it as unavailable. The reply means delivery, not a confirmed playback result. A
+plain unordered broadcast is still accepted without a reply.
 
 ---
 
-## 10. Публикация состояния для статус-бара SystemUI / SystemUI Status Bar Media State
+## 10. Публикация состояния для статус-бара и медиапопапа SystemUI / SystemUI Status Bar & Media Popup State
 
 ### [RU]
 `OverlayService` публикует актуальное состояние активной медиасессии (как Android-плееров, так и
-штатных источников OneOS: FM/AM, Bluetooth, USB, CarPlay/Android Auto) для верхнего статус-бара
-кастомных баров AtlasLauncher (`com.android.systemui` и debug preview `com.ecarx.systemui.plugin`).
+штатных источников OneOS: FM/AM, Bluetooth, USB, CarPlay/Android Auto) для верхнего статус-бара и
+медиапопапа кастомных баров AtlasLauncher (`com.android.systemui` и debug preview
+`com.ecarx.systemui.plugin`).
 
 - **Broadcast:** action `com.mmwtl.atlasmediawidget.action.MEDIA_STATE_CHANGED`, адресная отправка
   через `setPackage(...)` в `com.android.systemui` и `com.ecarx.systemui.plugin`.
-- **Поля (`Bundle`):** `protocol_version` (`int = 1`), `active` (`boolean`), `playing` (`boolean`),
-  `title` (`String`), `artist` (`String`), `source` (`String`), `package_name` (`String`, пустая
-  строка для штатных источников OneOS), `updated_at` (`long`, `System.currentTimeMillis()`).
-- **Дедупликация:** повторные снимки с неизменными `active`, `playing`, `title`, `artist`, `source`,
-  `package_name` не вызывают новых broadcast и `notifyChange`. При потере соединения с Bridge или
-  остановке `OverlayService` публикуется `active = false`.
-- **Read-only `ContentProvider` (`MediaStateProvider`):** authority
-  `com.mmwtl.atlasmediawidget.media` (`exported="true"`, операции записи бросают
-  `UnsupportedOperationException`), URI `content://com.mmwtl.atlasmediawidget.media/state`
-  (`notifyChange` при каждом обновлении). Метод `call("getMediaState", null, null)` возвращает
-  `Bundle` с теми же ключами; `query(uri, ...)` возвращает однострочный `MatrixCursor` с колонками
-  `protocol_version`, `active` (`0`/`1`), `playing` (`0`/`1`), `title`, `artist`, `source`,
-  `package_name`, `updated_at` и установленным `notificationUri`.
+- **Поля (`Bundle`, обратная совместимость с `protocol_version = 1`):**
+  - `protocol_version` (`int = 1`);
+  - `active` (`boolean`);
+  - `playing` (`boolean`);
+  - `title` (`String`);
+  - `artist` (`String`);
+  - `source` (`String`);
+  - `package_name` (`String`, пустая строка для штатных источников OneOS);
+  - `updated_at` (`long`, `System.currentTimeMillis()`);
+  - `duration_ms` (`long`, длительность в мс или `-1`, если неизвестна / неактивно);
+  - `position_ms` (`long`, позиция воспроизведения в мс на момент `position_elapsed_ms`, ограничена
+    `duration_ms` при известной длительности, либо `-1`, если неизвестна / неактивно);
+  - `position_elapsed_ms` (`long`, метка `SystemClock.elapsedRealtime()` в момент снятия `position_ms`,
+    либо `0`, если позиция неизвестна / неактивно);
+  - `can_seek` (`boolean`, `true` только при `active`, `duration_ms > 0` и наличии `CAP_SEEK`);
+  - `artwork_uri` (`String`, `content://com.mmwtl.atlasmediawidget.media/artwork/<token>` для
+    доступной SystemUI миниатюры обложки или `""`, если обложки нет / неактивно; `<token>` меняется
+    при смене обложки или её ревизии и стабилен при повторных снимках той же обложки).
+- **Дедупликация и отсутствие частых тяжёлых обновлений:**
+  - повторные снимки с неизменными метаданными, `duration_ms`, `can_seek`, `artwork_uri` и
+    нормальным линейным ходом позиции (расхождение не более `2000 мс` от линейной экстраполяции
+    1× относительно последнего отправленного broadcast; на паузе — до `500 мс` без сброса в `0`)
+    не вызывают новых broadcast и `notifyChange`; при этом базовый `position_ms` /
+    `position_elapsed_ms` для немедленного `getMediaState` тихо обновляется в памяти без смены
+    `updated_at` и без сброса порога накопленного дрейфа;
+  - скачок позиции (перемотка, рестарт трека, длительная буферизация или накопленный дрейф `> 2000 мс`),
+    смена обложки, пауза/воспроизведение, смена трека или источника публикуются сразу;
+  - при потере соединения с Bridge или остановке `OverlayService` публикуется `active = false`
+    (со сбросом `duration_ms = -1`, `position_ms = -1`, `position_elapsed_ms = 0`, `can_seek = false`,
+    `artwork_uri = ""`) и очищается реестр доступных обложек.
+- **Read-only `ContentProvider` (`MediaStateProvider`):**
+  - authority `com.mmwtl.atlasmediawidget.media` (`exported="true"`, без permission по причине разных
+    ключей debug-сборок; операции `insert`/`update`/`delete` бросают
+    `UnsupportedOperationException`, а `openFile` разрешает только режим `"r"` и бросает
+    `SecurityException` для любых режимов записи);
+  - состояние: URI `content://com.mmwtl.atlasmediawidget.media/state` (`notifyChange` при каждом
+    опубликованном обновлении). Метод `call("getMediaState", null, null)` возвращает `Bundle` со
+    всеми ключами выше; `query(uri, ...)` возвращает однострочный `MatrixCursor` с колонками
+    `protocol_version`, `active` (`0`/`1`), `playing` (`0`/`1`), `title`, `artist`, `source`,
+    `package_name`, `updated_at`, `duration_ms`, `position_ms`, `position_elapsed_ms`, `can_seek`
+    (`0`/`1`), `artwork_uri` и установленным `notificationUri`;
+  - миниатюра обложки: URI `content://com.mmwtl.atlasmediawidget.media/artwork/<token>`
+    (MIME `image/png`, только чтение через `openInputStream` / `openFileDescriptor(..., "r")`).
+    Миниатюра до `256×256` px декодируется и сжимается **лениво** при первом обращении `openFile`
+    в Binder-потоке (без декодирования на main thread при каждом снимке) и кэшируется в
+    `cacheDir/systemui_artwork/` (до 4 файлов). Принимаются только валидные токены
+    `<revision>_<16 hex>`, зарегистрированные для активной сессии (защита от path traversal и
+    доступа к произвольным файлам; внутренний `FileProvider` остаётся `exported="false"`).
 
 ### [EN]
 `OverlayService` publishes the active media session state (Android players and native OneOS
 sources: FM/AM, Bluetooth, USB, CarPlay/Android Auto) for AtlasLauncher's custom SystemUI status
-bar (`com.android.systemui` and debug preview `com.ecarx.systemui.plugin`).
+bar and media popup (`com.android.systemui` and debug preview `com.ecarx.systemui.plugin`).
 
 - **Broadcast:** action `com.mmwtl.atlasmediawidget.action.MEDIA_STATE_CHANGED`, explicitly
   targeted via `setPackage(...)` to `com.android.systemui` and `com.ecarx.systemui.plugin`.
-- **Payload (`Bundle`):** `protocol_version` (`int = 1`), `active` (`boolean`), `playing` (`boolean`),
-  `title` (`String`), `artist` (`String`), `source` (`String`), `package_name` (`String`, empty for
-  native OneOS sources), `updated_at` (`long`, `System.currentTimeMillis()`).
-- **Deduplication:** snapshots whose `active`, `playing`, `title`, `artist`, `source` and
-  `package_name` are unchanged do not emit broadcasts or `notifyChange`. Bridge disconnect or
-  `OverlayService` shutdown publishes `active = false`.
-- **Read-only `ContentProvider` (`MediaStateProvider`):** authority
-  `com.mmwtl.atlasmediawidget.media` (`exported="true"`, writes throw
-  `UnsupportedOperationException`), URI `content://com.mmwtl.atlasmediawidget.media/state`
-  (`notifyChange` on each state update). `call("getMediaState", null, null)` returns the same
-  `Bundle`; `query(uri, ...)` returns a single-row `MatrixCursor` with columns `protocol_version`,
-  `active` (`0`/`1`), `playing` (`0`/`1`), `title`, `artist`, `source`, `package_name`,
-  `updated_at` and `setNotificationUri`.
+- **Payload (`Bundle`, backward compatible with `protocol_version = 1`):**
+  - `protocol_version` (`int = 1`), `active` (`boolean`), `playing` (`boolean`), `title` (`String`),
+    `artist` (`String`), `source` (`String`), `package_name` (`String`, empty for native OneOS
+    sources), `updated_at` (`long`, `System.currentTimeMillis()`);
+  - `duration_ms` (`long`, milliseconds or `-1` when unknown / inactive);
+  - `position_ms` (`long`, playback position in ms at `position_elapsed_ms`, clamped to
+    `duration_ms` when known, or `-1` when unknown / inactive);
+  - `position_elapsed_ms` (`long`, `SystemClock.elapsedRealtime()` when `position_ms` was captured,
+    or `0` when unknown / inactive);
+  - `can_seek` (`boolean`, `true` only when `active`, `duration_ms > 0` and `CAP_SEEK` is set);
+  - `artwork_uri` (`String`, `content://com.mmwtl.atlasmediawidget.media/artwork/<token>` for a
+    SystemUI-readable cover thumbnail, or `""` when absent / inactive; `<token>` changes whenever
+    the cover URI or revision changes and remains stable across repeated snapshots of the same art).
+- **Deduplication and avoiding frequent heavy updates:**
+  - snapshots whose metadata, `duration_ms`, `can_seek`, `artwork_uri` and timeline remain within
+    `2000 ms` of 1× linear extrapolation from the last broadcast (or `<= 500 ms` while paused
+    without resetting to `0`) do not emit broadcasts or `notifyChange`, while silently refreshing
+    the in-memory pull baseline for `getMediaState` without shifting `updated_at` or masking
+    cumulative drift;
+  - timeline jumps (seek, track restart, long buffering or cumulative drift `> 2000 ms`), artwork
+    changes, play/pause, track or source changes publish immediately;
+  - Bridge disconnect or `OverlayService` shutdown publishes `active = false` (resetting
+    `duration_ms = -1`, `position_ms = -1`, `position_elapsed_ms = 0`, `can_seek = false`,
+    `artwork_uri = ""`) and clears the active artwork registry.
+- **Read-only `ContentProvider` (`MediaStateProvider`):**
+  - authority `com.mmwtl.atlasmediawidget.media` (`exported="true"`, permissionless because debug
+    builds use different keys; `insert`/`update`/`delete` throw `UnsupportedOperationException`,
+    and `openFile` accepts only `"r"`, throwing `SecurityException` for write modes);
+  - state: URI `content://com.mmwtl.atlasmediawidget.media/state` (`notifyChange` on each published
+    update). `call("getMediaState", null, null)` returns the same `Bundle`; `query(uri, ...)`
+    returns a single-row `MatrixCursor` with columns `protocol_version`, `active` (`0`/`1`),
+    `playing` (`0`/`1`), `title`, `artist`, `source`, `package_name`, `updated_at`, `duration_ms`,
+    `position_ms`, `position_elapsed_ms`, `can_seek` (`0`/`1`), `artwork_uri` and
+    `setNotificationUri`;
+  - artwork thumbnail: URI `content://com.mmwtl.atlasmediawidget.media/artwork/<token>` (MIME
+    `image/png`, read-only via `openInputStream` / `openFileDescriptor(..., "r")`). Thumbnails
+    (max `256×256` px) are decoded and compressed lazily on first `openFile` on a Binder thread
+    (no main-thread decode per snapshot) and cached in `cacheDir/systemui_artwork/` (up to 4 files).
+    Only valid `<revision>_<16 hex>` tokens registered for the active session are served; the
+    internal `FileProvider` remains `exported="false"`.

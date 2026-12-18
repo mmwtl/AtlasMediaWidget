@@ -39,15 +39,29 @@ final class SystemUiMediaPublisher {
     synchronized boolean publish(MediaSnapshot snapshot, boolean bridgeConnected) {
         SystemUiMediaState next = SystemUiMediaState.fromSnapshot(
                 snapshot, bridgeConnected, appLabelResolver, clock.getAsLong());
-        return publishState(next);
+        String sourceArtworkUri = snapshot == null ? "" : snapshot.artworkUri;
+        return publishState(next, sourceArtworkUri);
     }
 
     synchronized boolean publishInactive() {
-        return publishState(SystemUiMediaState.inactive(clock.getAsLong()));
+        return publishState(SystemUiMediaState.inactive(clock.getAsLong()), "");
     }
 
-    private boolean publishState(SystemUiMediaState next) {
+    private boolean publishState(SystemUiMediaState next, String sourceArtworkUri) {
+        if (next.active && !next.artworkUri.isEmpty()
+                && sourceArtworkUri != null && !sourceArtworkUri.isBlank()) {
+            String token = SystemUiMediaState.artworkTokenFromUri(next.artworkUri);
+            if (!token.isEmpty()) {
+                MediaStateProvider.registerArtwork(token, sourceArtworkUri);
+            }
+        } else if (!next.active) {
+            MediaStateProvider.clearArtwork();
+        }
         if (lastPublished != null && lastPublished.sameContent(next)) {
+            if (next.active && next.positionMs >= 0L
+                    && next.positionElapsedMs > MediaStateProvider.currentState().positionElapsedMs) {
+                MediaStateProvider.setCurrentState(next.withUpdatedAt(lastPublished.updatedAt));
+            }
             return false;
         }
         lastPublished = next;

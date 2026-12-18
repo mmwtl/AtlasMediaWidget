@@ -2,12 +2,16 @@ package com.mmwtl.atlasmediawidget;
 
 import android.os.Bundle;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Set;
 import java.util.function.Function;
 
 /**
  * Pure snapshot of the active media session published to AtlasLauncher's custom SystemUI status
- * bar ({@code com.android.systemui} and debug preview {@code com.ecarx.systemui.plugin}).
+ * bar and media popup ({@code com.android.systemui} and debug preview
+ * {@code com.ecarx.systemui.plugin}).
  */
 final class SystemUiMediaState {
     static final int PROTOCOL_VERSION = 1;
@@ -15,6 +19,7 @@ final class SystemUiMediaState {
             "com.mmwtl.atlasmediawidget.action.MEDIA_STATE_CHANGED";
     static final String AUTHORITY = "com.mmwtl.atlasmediawidget.media";
     static final String PATH_STATE = "state";
+    static final String PATH_ARTWORK = "artwork";
     static final String METHOD_GET_MEDIA_STATE = "getMediaState";
 
     static final String KEY_PROTOCOL_VERSION = "protocol_version";
@@ -25,6 +30,19 @@ final class SystemUiMediaState {
     static final String KEY_SOURCE = "source";
     static final String KEY_PACKAGE_NAME = "package_name";
     static final String KEY_UPDATED_AT = "updated_at";
+    static final String KEY_DURATION_MS = "duration_ms";
+    static final String KEY_POSITION_MS = "position_ms";
+    static final String KEY_POSITION_ELAPSED_MS = "position_elapsed_ms";
+    static final String KEY_CAN_SEEK = "can_seek";
+    static final String KEY_ARTWORK_URI = "artwork_uri";
+
+    /**
+     * Maximum drift from the linearly extrapolated playing timeline absorbed without re-broadcasting.
+     * Matches {@code MediaStateRepository.PROGRESS_JUMP_MS}.
+     */
+    static final long POSITION_JUMP_THRESHOLD_MS = 2_000L;
+    /** Small rounding tolerance while paused; larger jumps (e.g. seek while paused) emit immediately. */
+    static final long PAUSED_POSITION_THRESHOLD_MS = 500L;
 
     static final String[] COLUMNS = {
             KEY_PROTOCOL_VERSION,
@@ -34,11 +52,22 @@ final class SystemUiMediaState {
             KEY_ARTIST,
             KEY_SOURCE,
             KEY_PACKAGE_NAME,
-            KEY_UPDATED_AT
+            KEY_UPDATED_AT,
+            KEY_DURATION_MS,
+            KEY_POSITION_MS,
+            KEY_POSITION_ELAPSED_MS,
+            KEY_CAN_SEEK,
+            KEY_ARTWORK_URI
     };
 
     static final SystemUiMediaState INACTIVE = new SystemUiMediaState(
-            false, false, "", "", "", "", 0L);
+            false, false, "", "", "", "", 0L, -1L, -1L, 0L, false, "");
+
+    private static final String ARTWORK_URI_PREFIX =
+            "content://" + AUTHORITY + "/" + PATH_ARTWORK + "/";
+    private static final int ARTWORK_HASH_HEX_LEN = 16;
+    private static final int MAX_ARTWORK_TOKEN_LEN = 40;
+    private static final char[] HEX = "0123456789abcdef".toCharArray();
 
     /** Internal OneOS / OEM service owners that are not launchable Android player packages. */
     private static final Set<String> NATIVE_OWNER_PACKAGES = Set.of(
@@ -61,9 +90,22 @@ final class SystemUiMediaState {
     final String source;
     final String packageName;
     final long updatedAt;
+    final long durationMs;
+    final long positionMs;
+    final long positionElapsedMs;
+    final boolean canSeek;
+    final String artworkUri;
 
     SystemUiMediaState(boolean active, boolean playing, String title, String artist,
             String source, String packageName, long updatedAt) {
+        this(active, playing, title, artist, source, packageName, updatedAt,
+                -1L, -1L, 0L, false, "");
+    }
+
+    SystemUiMediaState(boolean active, boolean playing, String title, String artist,
+            String source, String packageName, long updatedAt,
+            long durationMs, long positionMs, long positionElapsedMs,
+            boolean canSeek, String artworkUri) {
         this.protocolVersion = PROTOCOL_VERSION;
         this.active = active;
         this.playing = active && playing;
@@ -72,10 +114,21 @@ final class SystemUiMediaState {
         this.source = active ? nonNull(source) : "";
         this.packageName = active ? nonNull(packageName) : "";
         this.updatedAt = updatedAt;
+        long normalizedDuration = active && durationMs > 0L ? durationMs : -1L;
+        long normalizedPosition = active && positionMs >= 0L
+                ? (normalizedDuration > 0L ? Math.min(positionMs, normalizedDuration) : positionMs)
+                : -1L;
+        this.durationMs = normalizedDuration;
+        this.positionMs = normalizedPosition;
+        this.positionElapsedMs = active && normalizedPosition >= 0L && positionElapsedMs > 0L
+                ? positionElapsedMs : 0L;
+        this.canSeek = active && canSeek && normalizedDuration > 0L;
+        this.artworkUri = active ? nonNull(artworkUri) : "";
     }
 
     static SystemUiMediaState inactive(long updatedAt) {
-        return new SystemUiMediaState(false, false, "", "", "", "", updatedAt);
+        return new SystemUiMediaState(false, false, "", "", "", "", updatedAt,
+                -1L, -1L, 0L, false, "");
     }
 
     static SystemUiMediaState fromSnapshot(MediaSnapshot snapshot, boolean bridgeConnected,
@@ -97,23 +150,77 @@ final class SystemUiMediaState {
         boolean playing = PlayPauseActionPolicy.isCurrentlyPlaying(rawSource, snapshot.isPlaying());
         String packageName = resolvePackageName(rawSource, snapshot.ownerPackage);
         String source = resolveSourceLabel(rawSource, snapshot, packageName, appLabelResolver);
-        return new SystemUiMediaState(true, playing, title, artist, source, packageName, updatedAt);
+        long durationMs = snapshot.duration > 0L ? snapshot.duration : -1L;
+        long positionMs = snapshot.position >= 0L ? snapshot.position : -1L;
+        long positionElapsedMs = positionMs >= 0L && snapshot.updateElapsedRealtime > 0L
+                ? snapshot.updateElapsedRealtime : 0L;
+        boolean canSeek = durationMs > 0L && snapshot.supports(MediaBridgeContract.CAP_SEEK);
+        String artworkUri = artworkUriFor(snapshot.artworkUri, snapshot.artworkRevision);
+        return new SystemUiMediaState(true, playing, title, artist, source, packageName, updatedAt,
+                durationMs, positionMs, positionElapsedMs, canSeek, artworkUri);
     }
 
-    /** Deduplication predicate: compares all visible state fields and ignores {@link #updatedAt}. */
+    SystemUiMediaState withUpdatedAt(long newUpdatedAt) {
+        if (newUpdatedAt == updatedAt) return this;
+        return new SystemUiMediaState(active, playing, title, artist, source, packageName,
+                newUpdatedAt, durationMs, positionMs, positionElapsedMs, canSeek, artworkUri);
+    }
+
+    /** Linearly extrapolated playback position at {@code elapsedRealtime} (1x speed while playing). */
+    long estimatedPositionAt(long elapsedRealtime) {
+        if (!active || positionMs < 0L) return -1L;
+        long estimated = positionMs;
+        if (playing && positionElapsedMs > 0L && elapsedRealtime > positionElapsedMs) {
+            estimated = positionMs + (elapsedRealtime - positionElapsedMs);
+        }
+        return durationMs > 0L ? Math.min(estimated, durationMs) : estimated;
+    }
+
+    /**
+     * Deduplication predicate: compares all visible metadata, capabilities, artwork and whether
+     * the timeline remains consistent with {@code this} (ignoring {@link #updatedAt} and normal
+     * linear playback progression within {@link #POSITION_JUMP_THRESHOLD_MS}).
+     */
     boolean sameContent(SystemUiMediaState other) {
         if (other == null) return false;
-        return protocolVersion == other.protocolVersion
-                && active == other.active
-                && playing == other.playing
-                && title.equals(other.title)
-                && artist.equals(other.artist)
-                && source.equals(other.source)
-                && packageName.equals(other.packageName);
+        if (protocolVersion != other.protocolVersion
+                || active != other.active
+                || playing != other.playing
+                || !title.equals(other.title)
+                || !artist.equals(other.artist)
+                || !source.equals(other.source)
+                || !packageName.equals(other.packageName)
+                || durationMs != other.durationMs
+                || canSeek != other.canSeek
+                || !artworkUri.equals(other.artworkUri)) {
+            return false;
+        }
+        if (!active) return true;
+        return sameTimeline(other);
+    }
+
+    private boolean sameTimeline(SystemUiMediaState next) {
+        if (positionMs < 0L && next.positionMs < 0L) return true;
+        if (positionMs < 0L || next.positionMs < 0L) return false;
+        if (!playing) {
+            if (next.positionMs == 0L && positionMs > 0L) return false;
+            return Math.abs(next.positionMs - positionMs) <= PAUSED_POSITION_THRESHOLD_MS;
+        }
+        if (positionElapsedMs <= 0L && next.positionElapsedMs > 0L) return false;
+        if (positionElapsedMs > 0L && next.positionElapsedMs <= 0L) {
+            return Math.abs(next.positionMs - positionMs) <= POSITION_JUMP_THRESHOLD_MS;
+        }
+        if (positionElapsedMs <= 0L) {
+            return Math.abs(next.positionMs - positionMs) <= POSITION_JUMP_THRESHOLD_MS;
+        }
+        long expected = next.positionElapsedMs >= positionElapsedMs
+                ? estimatedPositionAt(next.positionElapsedMs)
+                : positionMs;
+        return Math.abs(next.positionMs - expected) <= POSITION_JUMP_THRESHOLD_MS;
     }
 
     Bundle toBundle() {
-        Bundle bundle = new Bundle(8);
+        Bundle bundle = new Bundle(13);
         bundle.putInt(KEY_PROTOCOL_VERSION, protocolVersion);
         bundle.putBoolean(KEY_ACTIVE, active);
         bundle.putBoolean(KEY_PLAYING, playing);
@@ -122,6 +229,11 @@ final class SystemUiMediaState {
         bundle.putString(KEY_SOURCE, source);
         bundle.putString(KEY_PACKAGE_NAME, packageName);
         bundle.putLong(KEY_UPDATED_AT, updatedAt);
+        bundle.putLong(KEY_DURATION_MS, durationMs);
+        bundle.putLong(KEY_POSITION_MS, positionMs);
+        bundle.putLong(KEY_POSITION_ELAPSED_MS, positionElapsedMs);
+        bundle.putBoolean(KEY_CAN_SEEK, canSeek);
+        bundle.putString(KEY_ARTWORK_URI, artworkUri);
         return bundle;
     }
 
@@ -136,8 +248,71 @@ final class SystemUiMediaState {
             case KEY_SOURCE -> source;
             case KEY_PACKAGE_NAME -> packageName;
             case KEY_UPDATED_AT -> updatedAt;
+            case KEY_DURATION_MS -> durationMs;
+            case KEY_POSITION_MS -> positionMs;
+            case KEY_POSITION_ELAPSED_MS -> positionElapsedMs;
+            case KEY_CAN_SEEK -> canSeek ? 1 : 0;
+            case KEY_ARTWORK_URI -> artworkUri;
             default -> null;
         };
+    }
+
+    /**
+     * Builds a deterministic, URL-safe artwork token that changes whenever the source artwork URI
+     * or its revision changes, and stays identical across repeated snapshots of the same cover.
+     */
+    static String artworkToken(String sourceArtworkUri, long artworkRevision) {
+        if (sourceArtworkUri == null) return "";
+        String trimmed = sourceArtworkUri.trim();
+        if (trimmed.isEmpty()) return "";
+        long rev = Math.max(0L, artworkRevision);
+        return rev + "_" + shortSha256Hex(trimmed);
+    }
+
+    static String artworkUriFor(String sourceArtworkUri, long artworkRevision) {
+        String token = artworkToken(sourceArtworkUri, artworkRevision);
+        return token.isEmpty() ? "" : ARTWORK_URI_PREFIX + token;
+    }
+
+    static String artworkTokenFromUri(String uri) {
+        if (uri == null || !uri.startsWith(ARTWORK_URI_PREFIX)) return "";
+        String token = uri.substring(ARTWORK_URI_PREFIX.length());
+        return isValidArtworkToken(token) ? token : "";
+    }
+
+    /** Validates {@code <digits>_<16 lowercase hex chars>} with no path characters. */
+    static boolean isValidArtworkToken(String token) {
+        if (token == null) return false;
+        int len = token.length();
+        if (len < ARTWORK_HASH_HEX_LEN + 2 || len > MAX_ARTWORK_TOKEN_LEN) return false;
+        int underscore = token.indexOf('_');
+        if (underscore <= 0 || len - underscore - 1 != ARTWORK_HASH_HEX_LEN) return false;
+        for (int i = 0; i < underscore; i++) {
+            char c = token.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        for (int i = underscore + 1; i < len; i++) {
+            char c = token.charAt(i);
+            boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            if (!hex) return false;
+        }
+        return true;
+    }
+
+    private static String shortSha256Hex(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            char[] chars = new char[ARTWORK_HASH_HEX_LEN];
+            for (int i = 0; i < ARTWORK_HASH_HEX_LEN / 2; i++) {
+                int b = digest[i] & 0xFF;
+                chars[i * 2] = HEX[b >>> 4];
+                chars[i * 2 + 1] = HEX[b & 0x0F];
+            }
+            return new String(chars);
+        } catch (NoSuchAlgorithmException error) {
+            throw new IllegalStateException("SHA-256 unavailable", error);
+        }
     }
 
     private static String resolvePackageName(MediaSource.Id rawSource, String ownerPackage) {

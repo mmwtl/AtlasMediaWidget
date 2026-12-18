@@ -493,6 +493,34 @@ public final class OverlayService extends Service
         return LauncherMediaCommandReceiver.reported(transport, snapshot.isPlaying());
     }
 
+    /**
+     * Seeks the active media source for AtlasLauncher / SystemUI media popup controls, only on a
+     * connected running service whose current snapshot supports seeking with a known duration.
+     * Returns {@code SEEK_TO} when dispatched, or null when dropped.
+     */
+    String executeLauncherSeek(long positionMs) {
+        MediaSnapshot snapshot = reducer.visibleSnapshot(SystemClock.elapsedRealtime());
+        if (destroyed || bridgeState != MediaBridgeClient.State.CONNECTED || snapshot == null) {
+            AppLog.info("Launcher media command SEEK_TO ignored: bridge=" + bridgeState
+                    + " snapshot=" + (snapshot != null));
+            return null;
+        }
+        if (positionMs < 0L || snapshot.duration <= 0L
+                || !snapshot.supports(MediaBridgeContract.CAP_SEEK)) {
+            AppLog.info("Launcher media command SEEK_TO unsupported by "
+                    + snapshot.audioSource + " duration=" + snapshot.duration);
+            return null;
+        }
+        long target = Math.min(positionMs, snapshot.duration);
+        AppLog.info("Launcher media command SEEK_TO -> " + target + " ms");
+        if (prefs.isWidgetMode()) {
+            seekFromWidget(target);
+        } else {
+            onSeek(target);
+        }
+        return "SEEK_TO";
+    }
+
     private String executeLauncherOpen(MediaSnapshot snapshot) {
         MediaSource.Id source = MediaSource.selectedId(snapshot.audioSource, snapshot.sources);
         if (!MediaSourceLauncher.canOpen(source)) {

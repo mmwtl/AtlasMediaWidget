@@ -8,23 +8,31 @@ import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
+
+import java.io.File;
+import java.io.FileNotFoundException;
 
 /**
- * Read-only provider serving the active media session state to AtlasLauncher's custom SystemUI
- * status bar ({@code com.android.systemui} / {@code com.ecarx.systemui.plugin}) for immediate
- * reads on SystemUI startup or restart.
+ * Read-only provider serving the active media session state and bounded artwork thumbnails to
+ * AtlasLauncher's custom SystemUI status bar and media popup ({@code com.android.systemui} /
+ * {@code com.ecarx.systemui.plugin}) for immediate reads on SystemUI startup or restart.
  */
 public final class MediaStateProvider extends ContentProvider {
     static final String AUTHORITY = SystemUiMediaState.AUTHORITY;
     static final String PATH_STATE = SystemUiMediaState.PATH_STATE;
+    static final String PATH_ARTWORK = SystemUiMediaState.PATH_ARTWORK;
     static final String MIME_TYPE_STATE =
             "vnd.android.cursor.item/vnd.com.mmwtl.atlasmediawidget.media.state";
+    static final String MIME_TYPE_ARTWORK = "image/png";
 
     private static final int CODE_STATE = 1;
+    private static final int CODE_ARTWORK = 2;
     private static final UriMatcher URI_MATCHER = new UriMatcher(UriMatcher.NO_MATCH);
 
     static {
         URI_MATCHER.addURI(AUTHORITY, PATH_STATE, CODE_STATE);
+        URI_MATCHER.addURI(AUTHORITY, PATH_ARTWORK + "/*", CODE_ARTWORK);
     }
 
     private static volatile SystemUiMediaState currentState = SystemUiMediaState.INACTIVE;
@@ -37,12 +45,33 @@ public final class MediaStateProvider extends ContentProvider {
                 .build();
     }
 
+    static Uri artworkUri(String token) {
+        return new Uri.Builder()
+                .scheme("content")
+                .authority(AUTHORITY)
+                .appendPath(PATH_ARTWORK)
+                .appendPath(token)
+                .build();
+    }
+
     static SystemUiMediaState currentState() {
         return currentState;
     }
 
     static void setCurrentState(SystemUiMediaState state) {
-        currentState = state == null ? SystemUiMediaState.INACTIVE : state;
+        SystemUiMediaState next = state == null ? SystemUiMediaState.INACTIVE : state;
+        currentState = next;
+        if (!next.active) {
+            SystemUiArtworkStore.clear();
+        }
+    }
+
+    static void registerArtwork(String token, String sourceArtworkUri) {
+        SystemUiArtworkStore.register(token, sourceArtworkUri);
+    }
+
+    static void clearArtwork() {
+        SystemUiArtworkStore.clear();
     }
 
     @Override
@@ -81,8 +110,37 @@ public final class MediaStateProvider extends ContentProvider {
     }
 
     @Override
+    public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+        if (!"r".equals(mode)) {
+            throw new SecurityException("MediaStateProvider is read-only");
+        }
+        if (uri == null || URI_MATCHER.match(uri) != CODE_ARTWORK) {
+            throw new FileNotFoundException("Unsupported URI: " + uri);
+        }
+        String token = uri.getLastPathSegment();
+        if (!SystemUiMediaState.isValidArtworkToken(token)) {
+            throw new FileNotFoundException("Invalid artwork token");
+        }
+        Context context = getContext();
+        if (context == null) {
+            throw new FileNotFoundException("Provider context unavailable");
+        }
+        File thumbnail = SystemUiArtworkStore.getOrCreateThumbnail(context, token);
+        if (thumbnail == null || !thumbnail.isFile()) {
+            throw new FileNotFoundException("Artwork not available: " + token);
+        }
+        return ParcelFileDescriptor.open(thumbnail, ParcelFileDescriptor.MODE_READ_ONLY);
+    }
+
+    @Override
     public String getType(Uri uri) {
-        return uri != null && URI_MATCHER.match(uri) == CODE_STATE ? MIME_TYPE_STATE : null;
+        if (uri == null) return null;
+        return switch (URI_MATCHER.match(uri)) {
+            case CODE_STATE -> MIME_TYPE_STATE;
+            case CODE_ARTWORK -> SystemUiMediaState.isValidArtworkToken(uri.getLastPathSegment())
+                    ? MIME_TYPE_ARTWORK : null;
+            default -> null;
+        };
     }
 
     @Override

@@ -131,17 +131,18 @@
             android:exported="false"
             android:grantUriPermissions="true" />
 
-        <!-- Read-only active media state for AtlasLauncher's custom SystemUI status bar
-             (com.android.systemui / com.ecarx.systemui.plugin); no permission because debug
-             builds are signed with different keys and only current media metadata is exposed. -->
+        <!-- Read-only active media state and bounded artwork thumbnails for AtlasLauncher's custom
+             SystemUI status bar and media popup (com.android.systemui / com.ecarx.systemui.plugin);
+             no permission because debug builds are signed with different keys and only current
+             media metadata and active cover thumbnails are exposed. -->
         <provider
             android:name=".MediaStateProvider"
             android:authorities="${applicationId}.media"
             android:exported="true"
             tools:ignore="ExportedContentProvider" />
 
-        <!-- AtlasLauncher transport gestures and SystemUI status bar media controls
-             (play/pause/next/previous/open), no permission: debug builds use different keys. -->
+        <!-- AtlasLauncher transport gestures and SystemUI status bar / media popup controls
+             (play/pause/next/previous/open/seek), no permission: debug builds use different keys. -->
         <receiver
             android:name=".LauncherMediaCommandReceiver"
             android:exported="true">

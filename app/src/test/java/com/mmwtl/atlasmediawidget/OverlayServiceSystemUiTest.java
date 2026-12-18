@@ -12,12 +12,14 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.media.session.PlaybackState;
-
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Message;
 import android.os.Messenger;
 
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
 
 import org.junit.After;
@@ -35,14 +37,41 @@ import org.robolectric.annotation.Config;
 public final class OverlayServiceSystemUiTest {
     private Application app;
     private ServiceController<OverlayService> controller;
+    private List<Bundle> bridgeCommands;
+    private volatile boolean bridgeRegistered;
 
     @Before public void setUp() {
         app = RuntimeEnvironment.getApplication();
         MediaStateProvider.setCurrentState(SystemUiMediaState.INACTIVE);
+        MediaStateProvider.clearArtwork();
+        bridgeCommands = new CopyOnWriteArrayList<>();
+        bridgeRegistered = false;
+        Handler fakeBridge = new Handler(Looper.getMainLooper()) {
+            @Override public void handleMessage(Message msg) {
+                Bundle data = msg.getData();
+                if (msg.what == MediaBridgeContract.REGISTER && msg.replyTo != null) {
+                    Message reply = Message.obtain(null, MediaBridgeContract.REGISTERED);
+                    Bundle payload = new Bundle();
+                    payload.putInt(MediaBridgeContract.K_VERSION, MediaBridgeContract.VERSION);
+                    payload.putInt(MediaBridgeContract.K_STATUS, MediaBridgeContract.STATUS_OK);
+                    payload.putInt(MediaBridgeContract.K_SETTINGS_PROTOCOL_VERSION, 1);
+                    reply.setData(payload);
+                    try {
+                        msg.replyTo.send(reply);
+                    } catch (Exception ignored) {
+                        // Test handler.
+                    }
+                } else if (msg.what == MediaBridgeContract.GET_SNAPSHOT) {
+                    bridgeRegistered = true;
+                } else if (msg.what == MediaBridgeContract.COMMAND && data != null) {
+                    bridgeCommands.add(new Bundle(data));
+                }
+            }
+        };
         shadowOf(app).setComponentNameAndServiceForBindService(
                 new ComponentName(BuildConfig.MEDIA_BRIDGE_PACKAGE,
                         MediaBridgeContract.SERVICE_CLASS),
-                new Messenger(new Handler(Looper.getMainLooper())).getBinder());
+                new Messenger(fakeBridge).getBinder());
         controller = Robolectric.buildService(OverlayService.class).create();
     }
 
@@ -60,7 +89,7 @@ public final class OverlayServiceSystemUiTest {
         service.onBridgeState(MediaBridgeClient.State.CONNECTED, "");
         service.onSnapshot(snapshot(MediaSource.Id.RADIO, "com.geely.radio.service",
                 "RADIO", "radio:1:106200:Европа Плюс", "Европа Плюс", "106.2 MHz",
-                MediaSnapshot.STATE_PLAYING));
+                -1L, -1L, 0L, MediaSnapshot.STATE_PLAYING, MediaBridgeContract.CAP_PLAY, "", 0L));
 
         SystemUiMediaState published = MediaStateProvider.currentState();
         assertTrue(published.active);
@@ -69,6 +98,11 @@ public final class OverlayServiceSystemUiTest {
         assertEquals("106.2 MHz", published.artist);
         assertEquals("FM", published.source);
         assertEquals("", published.packageName);
+        assertEquals(-1L, published.durationMs);
+        assertEquals(-1L, published.positionMs);
+        assertEquals(0L, published.positionElapsedMs);
+        assertFalse(published.canSeek);
+        assertEquals("", published.artworkUri);
         assertEquals(2, stateBroadcasts().size());
 
         controller.destroy();
@@ -85,7 +119,7 @@ public final class OverlayServiceSystemUiTest {
         service.onBridgeState(MediaBridgeClient.State.CONNECTED, "");
         service.onSnapshot(snapshot(MediaSource.Id.RADIO, "com.geely.radio.service",
                 "RADIO", "radio:1:106200:Европа Плюс", "Европа Плюс", "106.2 MHz",
-                MediaSnapshot.STATE_PLAYING));
+                -1L, -1L, 0L, MediaSnapshot.STATE_PLAYING, MediaBridgeContract.CAP_PLAY, "", 0L));
 
         assertEquals("OPEN", service.executeLauncherCommand("OPEN"));
 
@@ -101,9 +135,91 @@ public final class OverlayServiceSystemUiTest {
 
         service.onBridgeState(MediaBridgeClient.State.CONNECTED, "");
         service.onSnapshot(snapshot(MediaSource.Id.OTHER, "", "", "", "Stream", "",
-                PlaybackState.STATE_PLAYING));
+                -1L, -1L, 0L, PlaybackState.STATE_PLAYING, MediaBridgeContract.CAP_PLAY, "", 0L));
         assertNull(service.executeLauncherCommand("OPEN"));
         assertNull(shadowOf(app).getNextStartedActivity());
+    }
+
+    @Test public void seekCommandValidatesCapabilityClampsToDurationAndDropsWhenUnavailable()
+            throws Exception {
+        OverlayService service = controller.get();
+        // Disconnected -> dropped.
+        assertNull(service.executeLauncherSeek(30_000L));
+
+        awaitBridgeRegistered();
+        // Missing CAP_SEEK -> dropped.
+        service.onSnapshot(snapshot(MediaSource.Id.ONLINE, "ru.yandex.music", "Яндекс Музыка",
+                "t1", "Song", "Artist", 180_000L, 10_000L, 100_000L,
+                MediaSnapshot.STATE_PLAYING, MediaBridgeContract.CAP_PLAY, "", 0L));
+        assertNull(service.executeLauncherSeek(30_000L));
+
+        // Unknown duration -> dropped even with CAP_SEEK.
+        service.onSnapshot(snapshot(MediaSource.Id.ONLINE, "ru.yandex.music", "Яндекс Музыка",
+                "t2", "Live", "Stream", -1L, 10_000L, 100_000L,
+                MediaSnapshot.STATE_PLAYING,
+                MediaBridgeContract.CAP_PLAY | MediaBridgeContract.CAP_SEEK, "", 0L));
+        assertNull(service.executeLauncherSeek(30_000L));
+
+        // Supported track -> accepted; negative rejected; > duration clamped.
+        service.onSnapshot(snapshot(MediaSource.Id.ONLINE, "ru.yandex.music", "Яндекс Музыка",
+                "t3", "Song", "Artist", 180_000L, 10_000L, 100_000L,
+                MediaSnapshot.STATE_PLAYING,
+                MediaBridgeContract.CAP_PLAY | MediaBridgeContract.CAP_SEEK, "", 0L));
+        assertNull(service.executeLauncherSeek(-1L));
+        assertEquals("SEEK_TO", service.executeLauncherSeek(45_000L));
+        assertEquals("SEEK_TO", service.executeLauncherSeek(999_999L));
+
+        awaitBridgeCommands(2);
+        assertEquals(2, bridgeCommands.size());
+        assertEquals("SEEK_TO", bridgeCommands.get(0).getString(MediaBridgeContract.K_COMMAND));
+        assertEquals(45_000L, bridgeCommands.get(0).getLong(MediaBridgeContract.K_COMMAND_POSITION));
+        assertEquals("SEEK_TO", bridgeCommands.get(1).getString(MediaBridgeContract.K_COMMAND));
+        assertEquals(180_000L, bridgeCommands.get(1).getLong(MediaBridgeContract.K_COMMAND_POSITION));
+    }
+
+    @Test public void receiverRoutesSeekToRunningServiceAndIgnoresInvalidPayload() throws Exception {
+        OverlayService service = controller.get();
+        awaitBridgeRegistered();
+        service.onSnapshot(snapshot(MediaSource.Id.ONLINE, "ru.yandex.music", "Яндекс Музыка",
+                "t1", "Song", "Artist", 180_000L, 10_000L, 100_000L,
+                MediaSnapshot.STATE_PLAYING,
+                MediaBridgeContract.CAP_PLAY | MediaBridgeContract.CAP_SEEK, "", 0L));
+
+        LauncherMediaCommandReceiver receiver = new LauncherMediaCommandReceiver();
+        // Missing / invalid position_ms -> ignored without sending anything to bridge.
+        receiver.onReceive(app, new Intent(LauncherMediaCommandReceiver.ACTION_MEDIA_COMMAND)
+                .putExtra(LauncherMediaCommandReceiver.EXTRA_COMMAND, "SEEK_TO"));
+        receiver.onReceive(app, new Intent(LauncherMediaCommandReceiver.ACTION_MEDIA_COMMAND)
+                .putExtra(LauncherMediaCommandReceiver.EXTRA_COMMAND, "SEEK_TO")
+                .putExtra(LauncherMediaCommandReceiver.EXTRA_POSITION_MS, -10L));
+        // Valid position_ms -> dispatched to OverlayService -> MediaBridgeClient.
+        receiver.onReceive(app, new Intent(LauncherMediaCommandReceiver.ACTION_MEDIA_COMMAND)
+                .putExtra(LauncherMediaCommandReceiver.EXTRA_COMMAND, "SEEK_TO")
+                .putExtra(LauncherMediaCommandReceiver.EXTRA_POSITION_MS, 55_000L));
+
+        awaitBridgeCommands(1);
+        assertEquals(1, bridgeCommands.size());
+        assertEquals("SEEK_TO", bridgeCommands.get(0).getString(MediaBridgeContract.K_COMMAND));
+        assertEquals(55_000L, bridgeCommands.get(0).getLong(MediaBridgeContract.K_COMMAND_POSITION));
+    }
+
+    private void awaitBridgeRegistered() throws InterruptedException {
+        long deadline = System.nanoTime() + 2_000_000_000L;
+        while (System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle();
+            if (bridgeRegistered) return;
+            Thread.sleep(10L);
+        }
+        assertTrue("Bridge did not register in time", bridgeRegistered);
+    }
+
+    private void awaitBridgeCommands(int expectedCount) throws InterruptedException {
+        long deadline = System.nanoTime() + 2_000_000_000L;
+        while (System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle();
+            if (bridgeCommands.size() >= expectedCount) return;
+            Thread.sleep(10L);
+        }
     }
 
     private void installLauncherActivity(String packageName) {
@@ -123,10 +239,13 @@ public final class OverlayServiceSystemUiTest {
     }
 
     private static MediaSnapshot snapshot(MediaSource.Id source, String ownerPackage,
-            String ownerApp, String mediaId, String title, String artist, int state) {
+            String ownerApp, String mediaId, String title, String artist,
+            long duration, long position, long updateElapsedRealtime, int state,
+            long capabilities, String artworkUri, long artworkRevision) {
         return new MediaSnapshot(MediaBridgeContract.VERSION, 1L, 1L, true, 0, "",
                 source, "", List.of(), ownerPackage, ownerApp, mediaId, title, artist, "",
-                -1L, -1L, 0L, state == MediaSnapshot.STATE_PLAYING ? 1f : 0f,
-                state, 0, "", 0, MediaBridgeContract.CAP_PLAY, "", 0);
+                duration, position, updateElapsedRealtime,
+                state == MediaSnapshot.STATE_PLAYING ? 1f : 0f,
+                state, 0, "", 0, capabilities, artworkUri, artworkRevision);
     }
 }
