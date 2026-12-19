@@ -8,10 +8,19 @@ import static org.junit.Assert.assertTrue;
 
 import android.media.session.PlaybackState;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.List;
+import java.util.Map;
 
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 30)
 public final class SystemUiMediaStateTest {
     @Test public void mapsOnlinePlayerSnapshotWithProgressSeekAndArtwork() {
         MediaSnapshot snapshot = snapshot(MediaSource.Id.ONLINE, true,
@@ -331,6 +340,7 @@ public final class SystemUiMediaStateTest {
         assertEquals(800_000L, active.columnValue(SystemUiMediaState.KEY_POSITION_ELAPSED_MS));
         assertEquals(1, active.columnValue(SystemUiMediaState.KEY_CAN_SEEK));
         assertEquals(art, active.columnValue(SystemUiMediaState.KEY_ARTWORK_URI));
+        assertEquals("", active.columnValue(SystemUiMediaState.KEY_CUSTOM_ACTIONS));
         assertNull(active.columnValue("unknown"));
 
         SystemUiMediaState inactive = SystemUiMediaState.inactive(99L);
@@ -341,6 +351,68 @@ public final class SystemUiMediaStateTest {
         assertEquals(0L, inactive.columnValue(SystemUiMediaState.KEY_POSITION_ELAPSED_MS));
         assertEquals(0, inactive.columnValue(SystemUiMediaState.KEY_CAN_SEEK));
         assertEquals("", inactive.columnValue(SystemUiMediaState.KEY_ARTWORK_URI));
+        assertEquals("", inactive.columnValue(SystemUiMediaState.KEY_CUSTOM_ACTIONS));
+    }
+
+    @Test public void filtersOrdersCapsAndEncodesActiveCustomActions() throws Exception {
+        String pkg = "ru.yandex.music";
+        MediaCustomAction like = new MediaCustomAction("LIKE", "Нравится", 101, pkg);
+        MediaCustomAction dislike = new MediaCustomAction("DISLIKE", "Не нравится", 102, pkg);
+        MediaCustomAction shuffle = new MediaCustomAction("SHUFFLE", "Перемешать", 103, pkg);
+        MediaCustomAction repeat = new MediaCustomAction("REPEAT", "Повтор", 104, pkg);
+        MediaSnapshot online = new MediaSnapshot(MediaBridgeContract.VERSION, 1, 1, true, 0, "",
+                MediaSource.Id.ONLINE, "", List.of(), pkg, "Яндекс Музыка", "t1",
+                "Song", "Artist", "", 180_000L, 10_000L, 50_000L, 1f,
+                MediaSnapshot.STATE_PLAYING, 0, "", 0, MediaBridgeContract.CAP_PLAY, "", 0L,
+                List.of(like, dislike, shuffle, repeat));
+
+        // Hide dislike, bind repeat to NEXT arrow, reorder shuffle ahead of like, cap to 2.
+        PlayerActionFilter.Rules rules = new PlayerActionFilter.Rules(
+                Map.of(pkg, List.of("DISLIKE")),
+                Map.of(pkg, List.of("SHUFFLE", "LIKE", "DISLIKE", "REPEAT")),
+                Map.of(pkg, List.of("LIKE", "DISLIKE", "SHUFFLE", "REPEAT")),
+                Map.of(),
+                Map.of(pkg, List.of("REPEAT")));
+
+        SystemUiMediaState state = SystemUiMediaState.fromSnapshot(
+                online, true, p -> "Яндекс Музыка", 1_000L, rules, 2);
+        JSONArray array = new JSONArray(state.customActionsJson);
+        assertEquals(2, array.length());
+        JSONObject first = array.getJSONObject(0);
+        assertEquals("SHUFFLE", first.getString(SystemUiMediaState.JSON_ACTION));
+        assertEquals("Перемешать", first.getString(SystemUiMediaState.JSON_NAME));
+        assertEquals(103, first.getInt(SystemUiMediaState.JSON_ICON_RES_ID));
+        assertEquals(pkg, first.getString(SystemUiMediaState.JSON_PACKAGE_NAME));
+        JSONObject second = array.getJSONObject(1);
+        assertEquals("LIKE", second.getString(SystemUiMediaState.JSON_ACTION));
+        assertEquals("Нравится", second.getString(SystemUiMediaState.JSON_NAME));
+        assertEquals(101, second.getInt(SystemUiMediaState.JSON_ICON_RES_ID));
+        assertEquals(pkg, second.getString(SystemUiMediaState.JSON_PACKAGE_NAME));
+
+        // Icon update (e.g. liked heart) must break sameContent deduplication.
+        MediaCustomAction liked = new MediaCustomAction("LIKE", "Убрать лайк", 201, pkg);
+        MediaSnapshot onlineLiked = new MediaSnapshot(MediaBridgeContract.VERSION, 2, 2, true, 0, "",
+                MediaSource.Id.ONLINE, "", List.of(), pkg, "Яндекс Музыка", "t1",
+                "Song", "Artist", "", 180_000L, 10_500L, 50_500L, 1f,
+                MediaSnapshot.STATE_PLAYING, 0, "", 0, MediaBridgeContract.CAP_PLAY, "", 0L,
+                List.of(liked, dislike, shuffle, repeat));
+        SystemUiMediaState likedState = SystemUiMediaState.fromSnapshot(
+                onlineLiked, true, p -> "Яндекс Музыка", 1_500L, rules, 2);
+        assertFalse(state.sameContent(likedState));
+
+        // Zero limit and RADIO suppress custom actions.
+        SystemUiMediaState zeroLimit = SystemUiMediaState.fromSnapshot(
+                online, true, p -> "Яндекс Музыка", 1_000L, rules, 0);
+        assertEquals("", zeroLimit.customActionsJson);
+
+        MediaSnapshot radio = new MediaSnapshot(MediaBridgeContract.VERSION, 1, 1, true, 0, "",
+                MediaSource.Id.RADIO, "", List.of(), pkg, "RADIO", "radio:1:106200:FM",
+                "FM", "106.2", "", -1L, -1L, 0L, 0f,
+                MediaSnapshot.STATE_PLAYING, 0, "", 0, MediaBridgeContract.CAP_PLAY, "", 0L,
+                List.of(like));
+        SystemUiMediaState radioState = SystemUiMediaState.fromSnapshot(
+                radio, true, null, 1_000L, rules, 5);
+        assertEquals("", radioState.customActionsJson);
     }
 
     private static void assertInactive(SystemUiMediaState state, long expectedUpdatedAt) {
@@ -357,6 +429,7 @@ public final class SystemUiMediaStateTest {
         assertEquals(0L, state.positionElapsedMs);
         assertFalse(state.canSeek);
         assertEquals("", state.artworkUri);
+        assertEquals("", state.customActionsJson);
     }
 
     private static MediaSnapshot snapshot(MediaSource.Id source, boolean backendConnected,

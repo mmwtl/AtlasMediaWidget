@@ -208,12 +208,46 @@ public final class SystemUiMediaPublisherTest {
         assertEquals(0L, inactive.getLongExtra(SystemUiMediaState.KEY_POSITION_ELAPSED_MS, -1L));
         assertFalse(inactive.getBooleanExtra(SystemUiMediaState.KEY_CAN_SEEK, true));
         assertEquals("", inactive.getStringExtra(SystemUiMediaState.KEY_ARTWORK_URI));
+        assertEquals("", inactive.getStringExtra(SystemUiMediaState.KEY_CUSTOM_ACTIONS));
         assertFalse(MediaStateProvider.currentState().active);
         assertEquals(null, SystemUiArtworkStore.lookupSource(token));
 
         clock.set(1_700_000_030_000L);
         assertFalse(publisher.publishInactive());
         assertEquals(4, stateBroadcasts().size());
+    }
+
+    @Test public void broadcastsWhenCustomActionStateChanges() {
+        SystemUiMediaPublisher publisher = new SystemUiMediaPublisher(
+                app, clock::get, pkg -> "Яндекс Музыка");
+        String pkg = "ru.yandex.music";
+        MediaSnapshot unliked = new MediaSnapshot(MediaBridgeContract.VERSION, 1L, 1L, true, 0, "",
+                MediaSource.Id.ONLINE, "", List.of(), pkg, "Яндекс Музыка", "t1",
+                "Song", "Artist", "", 180_000L, 10_000L, 100_000L, 1f,
+                MediaSnapshot.STATE_PLAYING, 0, "", 0, MediaBridgeContract.CAP_PLAY, "", 0L,
+                List.of(new MediaCustomAction("LIKE", "Нравится", 10, pkg)));
+        assertTrue(publisher.publish(unliked, true, PlayerActionFilter.Rules.NONE, 2));
+        assertEquals(2, stateBroadcasts().size());
+
+        // Same custom action and normal progress advance -> deduplicated.
+        MediaSnapshot same = new MediaSnapshot(MediaBridgeContract.VERSION, 2L, 2L, true, 0, "",
+                MediaSource.Id.ONLINE, "", List.of(), pkg, "Яндекс Музыка", "t1",
+                "Song", "Artist", "", 180_000L, 11_000L, 101_000L, 1f,
+                MediaSnapshot.STATE_PLAYING, 0, "", 0, MediaBridgeContract.CAP_PLAY, "", 0L,
+                List.of(new MediaCustomAction("LIKE", "Нравится", 10, pkg)));
+        assertFalse(publisher.publish(same, true, PlayerActionFilter.Rules.NONE, 2));
+        assertEquals(2, stateBroadcasts().size());
+
+        // Updated icon resource -> immediately broadcast.
+        MediaSnapshot liked = new MediaSnapshot(MediaBridgeContract.VERSION, 3L, 3L, true, 0, "",
+                MediaSource.Id.ONLINE, "", List.of(), pkg, "Яндекс Музыка", "t1",
+                "Song", "Artist", "", 180_000L, 12_000L, 102_000L, 1f,
+                MediaSnapshot.STATE_PLAYING, 0, "", 0, MediaBridgeContract.CAP_PLAY, "", 0L,
+                List.of(new MediaCustomAction("LIKE", "Нравится", 20, pkg)));
+        assertTrue(publisher.publish(liked, true, PlayerActionFilter.Rules.NONE, 2));
+        assertEquals(4, stateBroadcasts().size());
+        assertEquals(SystemUiMediaState.encodeCustomActions(liked.customActions),
+                stateBroadcasts().get(2).getStringExtra(SystemUiMediaState.KEY_CUSTOM_ACTIONS));
     }
 
     private List<Intent> stateBroadcasts() {

@@ -2,9 +2,14 @@ package com.mmwtl.atlasmediawidget;
 
 import android.os.Bundle;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -35,6 +40,12 @@ final class SystemUiMediaState {
     static final String KEY_POSITION_ELAPSED_MS = "position_elapsed_ms";
     static final String KEY_CAN_SEEK = "can_seek";
     static final String KEY_ARTWORK_URI = "artwork_uri";
+    static final String KEY_CUSTOM_ACTIONS = "custom_actions";
+
+    static final String JSON_ACTION = "action";
+    static final String JSON_NAME = "name";
+    static final String JSON_ICON_RES_ID = "icon_res_id";
+    static final String JSON_PACKAGE_NAME = "package_name";
 
     /**
      * Maximum drift from the linearly extrapolated playing timeline absorbed without re-broadcasting.
@@ -57,11 +68,12 @@ final class SystemUiMediaState {
             KEY_POSITION_MS,
             KEY_POSITION_ELAPSED_MS,
             KEY_CAN_SEEK,
-            KEY_ARTWORK_URI
+            KEY_ARTWORK_URI,
+            KEY_CUSTOM_ACTIONS
     };
 
     static final SystemUiMediaState INACTIVE = new SystemUiMediaState(
-            false, false, "", "", "", "", 0L, -1L, -1L, 0L, false, "");
+            false, false, "", "", "", "", 0L, -1L, -1L, 0L, false, "", "");
 
     private static final String ARTWORK_URI_PREFIX =
             "content://" + AUTHORITY + "/" + PATH_ARTWORK + "/";
@@ -95,17 +107,26 @@ final class SystemUiMediaState {
     final long positionElapsedMs;
     final boolean canSeek;
     final String artworkUri;
+    final String customActionsJson;
 
     SystemUiMediaState(boolean active, boolean playing, String title, String artist,
             String source, String packageName, long updatedAt) {
         this(active, playing, title, artist, source, packageName, updatedAt,
-                -1L, -1L, 0L, false, "");
+                -1L, -1L, 0L, false, "", "");
     }
 
     SystemUiMediaState(boolean active, boolean playing, String title, String artist,
             String source, String packageName, long updatedAt,
             long durationMs, long positionMs, long positionElapsedMs,
             boolean canSeek, String artworkUri) {
+        this(active, playing, title, artist, source, packageName, updatedAt,
+                durationMs, positionMs, positionElapsedMs, canSeek, artworkUri, "");
+    }
+
+    SystemUiMediaState(boolean active, boolean playing, String title, String artist,
+            String source, String packageName, long updatedAt,
+            long durationMs, long positionMs, long positionElapsedMs,
+            boolean canSeek, String artworkUri, String customActionsJson) {
         this.protocolVersion = PROTOCOL_VERSION;
         this.active = active;
         this.playing = active && playing;
@@ -124,15 +145,23 @@ final class SystemUiMediaState {
                 ? positionElapsedMs : 0L;
         this.canSeek = active && canSeek && normalizedDuration > 0L;
         this.artworkUri = active ? nonNull(artworkUri) : "";
+        this.customActionsJson = active ? nonNull(customActionsJson) : "";
     }
 
     static SystemUiMediaState inactive(long updatedAt) {
         return new SystemUiMediaState(false, false, "", "", "", "", updatedAt,
-                -1L, -1L, 0L, false, "");
+                -1L, -1L, 0L, false, "", "");
     }
 
     static SystemUiMediaState fromSnapshot(MediaSnapshot snapshot, boolean bridgeConnected,
             Function<String, String> appLabelResolver, long updatedAt) {
+        return fromSnapshot(snapshot, bridgeConnected, appLabelResolver, updatedAt,
+                PlayerActionFilter.Rules.NONE, Prefs.DEFAULT_PLAYER_ACTIONS);
+    }
+
+    static SystemUiMediaState fromSnapshot(MediaSnapshot snapshot, boolean bridgeConnected,
+            Function<String, String> appLabelResolver, long updatedAt,
+            PlayerActionFilter.Rules actionRules, int actionLimit) {
         if (snapshot == null || !bridgeConnected) return inactive(updatedAt);
         MediaSource.Id rawSource = MediaSource.selectedId(snapshot.audioSource, snapshot.sources);
         boolean hasContent = MediaPresentation.hasContent(rawSource, true,
@@ -156,14 +185,49 @@ final class SystemUiMediaState {
                 ? snapshot.updateElapsedRealtime : 0L;
         boolean canSeek = durationMs > 0L && snapshot.supports(MediaBridgeContract.CAP_SEEK);
         String artworkUri = artworkUriFor(snapshot.artworkUri, snapshot.artworkRevision);
+        String customActionsJson = encodeCustomActions(
+                selectCustomActions(rawSource, snapshot.customActions, actionRules, actionLimit));
         return new SystemUiMediaState(true, playing, title, artist, source, packageName, updatedAt,
-                durationMs, positionMs, positionElapsedMs, canSeek, artworkUri);
+                durationMs, positionMs, positionElapsedMs, canSeek, artworkUri, customActionsJson);
+    }
+
+    static List<MediaCustomAction> selectCustomActions(MediaSource.Id rawSource,
+            List<MediaCustomAction> actions, PlayerActionFilter.Rules rules, int limit) {
+        if (rawSource == null || rawSource.displayId() == MediaSource.Id.RADIO
+                || actions == null || actions.isEmpty()) {
+            return List.of();
+        }
+        int clampedLimit = Math.max(0, Math.min(Prefs.MAX_PLAYER_ACTIONS, limit));
+        if (clampedLimit == 0) return List.of();
+        PlayerActionFilter.Rules effectiveRules = rules == null
+                ? PlayerActionFilter.Rules.NONE : rules;
+        return effectiveRules.choose(actions, clampedLimit);
+    }
+
+    static String encodeCustomActions(List<MediaCustomAction> actions) {
+        if (actions == null || actions.isEmpty()) return "";
+        JSONArray array = new JSONArray();
+        for (MediaCustomAction action : actions) {
+            if (action == null || !action.isUsable()) continue;
+            JSONObject obj = new JSONObject();
+            try {
+                obj.put(JSON_ACTION, action.action);
+                obj.put(JSON_NAME, action.label());
+                obj.put(JSON_ICON_RES_ID, action.iconResId);
+                obj.put(JSON_PACKAGE_NAME, action.ownerPackage);
+                array.put(obj);
+            } catch (JSONException error) {
+                throw new IllegalStateException(error);
+            }
+        }
+        return array.length() == 0 ? "" : array.toString();
     }
 
     SystemUiMediaState withUpdatedAt(long newUpdatedAt) {
         if (newUpdatedAt == updatedAt) return this;
         return new SystemUiMediaState(active, playing, title, artist, source, packageName,
-                newUpdatedAt, durationMs, positionMs, positionElapsedMs, canSeek, artworkUri);
+                newUpdatedAt, durationMs, positionMs, positionElapsedMs, canSeek, artworkUri,
+                customActionsJson);
     }
 
     /** Linearly extrapolated playback position at {@code elapsedRealtime} (1x speed while playing). */
@@ -192,7 +256,8 @@ final class SystemUiMediaState {
                 || !packageName.equals(other.packageName)
                 || durationMs != other.durationMs
                 || canSeek != other.canSeek
-                || !artworkUri.equals(other.artworkUri)) {
+                || !artworkUri.equals(other.artworkUri)
+                || !customActionsJson.equals(other.customActionsJson)) {
             return false;
         }
         if (!active) return true;
@@ -220,7 +285,7 @@ final class SystemUiMediaState {
     }
 
     Bundle toBundle() {
-        Bundle bundle = new Bundle(13);
+        Bundle bundle = new Bundle(14);
         bundle.putInt(KEY_PROTOCOL_VERSION, protocolVersion);
         bundle.putBoolean(KEY_ACTIVE, active);
         bundle.putBoolean(KEY_PLAYING, playing);
@@ -234,6 +299,7 @@ final class SystemUiMediaState {
         bundle.putLong(KEY_POSITION_ELAPSED_MS, positionElapsedMs);
         bundle.putBoolean(KEY_CAN_SEEK, canSeek);
         bundle.putString(KEY_ARTWORK_URI, artworkUri);
+        bundle.putString(KEY_CUSTOM_ACTIONS, customActionsJson);
         return bundle;
     }
 
@@ -253,6 +319,7 @@ final class SystemUiMediaState {
             case KEY_POSITION_ELAPSED_MS -> positionElapsedMs;
             case KEY_CAN_SEEK -> canSeek ? 1 : 0;
             case KEY_ARTWORK_URI -> artworkUri;
+            case KEY_CUSTOM_ACTIONS -> customActionsJson;
             default -> null;
         };
     }

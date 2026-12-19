@@ -85,6 +85,7 @@ public final class OverlayService extends Service
     private final Runnable refreshWidgets = () -> {
         widgetRenderKey = null;
         syncDisplayMode();
+        publishSystemUiMediaState();
     };
     private final Runnable widgetTick = new Runnable() {
         @Override public void run() {
@@ -350,6 +351,9 @@ public final class OverlayService extends Service
             widgetRenderKey = null;
         }
         syncDisplayMode();
+        if (ACTION_REFRESH_STYLE.equals(action) || ACTION_WIDGET_REFRESH.equals(action)) {
+            publishSystemUiMediaState();
+        }
         boolean cityFavorites = prefs.getBoolean(Prefs.KEY_RADIO_CITY_FAVORITES, false);
         if (cityRadioFavorites != cityFavorites) {
             cityRadioFavorites = cityFavorites;
@@ -519,6 +523,41 @@ public final class OverlayService extends Service
             onSeek(target);
         }
         return "SEEK_TO";
+    }
+
+    /**
+     * Dispatches an active session custom action for the SystemUI media popup, only on a connected
+     * running service whose current non-radio snapshot publishes that action (and matches
+     * {@code expectedPackage} when supplied). Returns {@code CUSTOM_ACTION} when dispatched, or
+     * null when dropped.
+     */
+    String executeLauncherCustomAction(String action, String expectedPackage) {
+        MediaSnapshot snapshot = reducer.visibleSnapshot(SystemClock.elapsedRealtime());
+        if (destroyed || bridgeState != MediaBridgeClient.State.CONNECTED || snapshot == null) {
+            AppLog.info("Launcher media command CUSTOM_ACTION ignored: bridge=" + bridgeState
+                    + " snapshot=" + (snapshot != null));
+            return null;
+        }
+        if (action == null || action.isBlank()) return null;
+        MediaSource.Id rawSource = MediaSource.selectedId(snapshot.audioSource, snapshot.sources);
+        if (rawSource.displayId() == MediaSource.Id.RADIO) {
+            AppLog.info("Launcher media command CUSTOM_ACTION ignored on RADIO");
+            return null;
+        }
+        if (expectedPackage != null && !expectedPackage.isBlank()
+                && !expectedPackage.equals(snapshot.ownerPackage)) {
+            AppLog.info("Launcher media command CUSTOM_ACTION ignored: owner changed from "
+                    + expectedPackage + " to " + snapshot.ownerPackage);
+            return null;
+        }
+        MediaCustomAction customAction = snapshot.customAction(action);
+        if (customAction == null) {
+            AppLog.info("Launcher media command CUSTOM_ACTION unsupported: " + action);
+            return null;
+        }
+        AppLog.info("Launcher media command CUSTOM_ACTION -> " + customAction.action);
+        sendCustomAction(customAction, customAction.ownerPackage);
+        return "CUSTOM_ACTION";
     }
 
     private String executeLauncherOpen(MediaSnapshot snapshot) {
@@ -1435,7 +1474,24 @@ public final class OverlayService extends Service
         boolean connected = !destroyed && reducer.isConnected();
         MediaSnapshot visible = connected
                 ? reducer.visibleSnapshot(SystemClock.elapsedRealtime()) : null;
-        systemUiMediaPublisher.publish(visible, connected);
+        systemUiMediaPublisher.publish(visible, connected,
+                prefs == null ? PlayerActionFilter.Rules.NONE : prefs.playerActionRules(),
+                systemUiCustomActionLimit());
+    }
+
+    private int systemUiCustomActionLimit() {
+        if (prefs == null) return Prefs.DEFAULT_PLAYER_ACTIONS;
+        if (prefs.isWidgetMode()) {
+            int[] ids = AtlasMediaWidgetProvider.ids(this);
+            if (ids.length > 0) {
+                int max = 0;
+                for (int id : ids) {
+                    max = Math.max(max, prefs.forWidget(id).playerActionsCount());
+                }
+                return max;
+            }
+        }
+        return prefs.playerActionsCount();
     }
 
     private void scheduleSnapshotReconcile() {

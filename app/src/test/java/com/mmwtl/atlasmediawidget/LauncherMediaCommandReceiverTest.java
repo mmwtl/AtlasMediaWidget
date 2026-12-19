@@ -19,13 +19,34 @@ public class LauncherMediaCommandReceiverTest {
         assertEquals("PREVIOUS", LauncherMediaCommandReceiver.command("PREVIOUS"));
         assertEquals("OPEN", LauncherMediaCommandReceiver.command("OPEN"));
         assertEquals("SEEK_TO", LauncherMediaCommandReceiver.command("SEEK_TO"));
+        assertEquals("CUSTOM_ACTION", LauncherMediaCommandReceiver.command("CUSTOM_ACTION"));
         assertNull(LauncherMediaCommandReceiver.command(null));
         assertNull(LauncherMediaCommandReceiver.command(""));
         assertNull(LauncherMediaCommandReceiver.command("next"));
         assertNull(LauncherMediaCommandReceiver.command("open"));
         assertNull(LauncherMediaCommandReceiver.command("seek_to"));
+        assertNull(LauncherMediaCommandReceiver.command("custom_action"));
         assertNull(LauncherMediaCommandReceiver.command("PLAY"));
         assertNull(LauncherMediaCommandReceiver.command("SET_SOURCE"));
+    }
+
+    @Test public void validatesCustomActionAndPackageExtras() {
+        assertNull(LauncherMediaCommandReceiver.customAction(null));
+        assertNull(LauncherMediaCommandReceiver.customAction(new Intent()));
+        assertNull(LauncherMediaCommandReceiver.customAction(
+                new Intent().putExtra(LauncherMediaCommandReceiver.EXTRA_CUSTOM_ACTION, "   ")));
+        assertNull(LauncherMediaCommandReceiver.customAction(
+                new Intent().putExtra(LauncherMediaCommandReceiver.EXTRA_CUSTOM_ACTION,
+                        "a".repeat(PlayerActionFilter.MAX_ID_LENGTH + 1))));
+        assertEquals("LIKE", LauncherMediaCommandReceiver.customAction(
+                new Intent().putExtra(LauncherMediaCommandReceiver.EXTRA_CUSTOM_ACTION, "LIKE")));
+
+        assertNull(LauncherMediaCommandReceiver.expectedPackage(null));
+        assertNull(LauncherMediaCommandReceiver.expectedPackage(new Intent()));
+        assertNull(LauncherMediaCommandReceiver.expectedPackage(
+                new Intent().putExtra(LauncherMediaCommandReceiver.EXTRA_PACKAGE_NAME, " ")));
+        assertEquals("ru.yandex.music", LauncherMediaCommandReceiver.expectedPackage(
+                new Intent().putExtra(LauncherMediaCommandReceiver.EXTRA_PACKAGE_NAME, " ru.yandex.music ")));
     }
 
     @Test public void validatesSeekPositionExtraStrictly() {

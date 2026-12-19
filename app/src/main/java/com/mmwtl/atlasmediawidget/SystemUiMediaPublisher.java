@@ -37,8 +37,15 @@ final class SystemUiMediaPublisher {
     }
 
     synchronized boolean publish(MediaSnapshot snapshot, boolean bridgeConnected) {
+        return publish(snapshot, bridgeConnected,
+                PlayerActionFilter.Rules.NONE, Prefs.DEFAULT_PLAYER_ACTIONS);
+    }
+
+    synchronized boolean publish(MediaSnapshot snapshot, boolean bridgeConnected,
+            PlayerActionFilter.Rules actionRules, int actionLimit) {
         SystemUiMediaState next = SystemUiMediaState.fromSnapshot(
-                snapshot, bridgeConnected, appLabelResolver, clock.getAsLong());
+                snapshot, bridgeConnected, appLabelResolver, clock.getAsLong(),
+                actionRules, actionLimit);
         String sourceArtworkUri = snapshot == null ? "" : snapshot.artworkUri;
         return publishState(next, sourceArtworkUri);
     }

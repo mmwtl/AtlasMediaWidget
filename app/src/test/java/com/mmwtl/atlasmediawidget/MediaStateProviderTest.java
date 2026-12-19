@@ -61,11 +61,14 @@ public final class MediaStateProviderTest {
         assertEquals(0L, initial.getLong(SystemUiMediaState.KEY_POSITION_ELAPSED_MS));
         assertFalse(initial.getBoolean(SystemUiMediaState.KEY_CAN_SEEK));
         assertEquals("", initial.getString(SystemUiMediaState.KEY_ARTWORK_URI));
+        assertEquals("", initial.getString(SystemUiMediaState.KEY_CUSTOM_ACTIONS));
 
         String artworkUri = SystemUiMediaState.artworkUriFor("content://source/cover.jpg", 2L);
+        String actionsJson = SystemUiMediaState.encodeCustomActions(java.util.List.of(
+                new MediaCustomAction("LIKE", "Нравится", 42, "ru.yandex.music")));
         MediaStateProvider.setCurrentState(new SystemUiMediaState(
                 true, true, "Группа крови", "Кино", "Яндекс Музыка", "ru.yandex.music", 123_456L,
-                245_000L, 61_000L, 900_000L, true, artworkUri));
+                245_000L, 61_000L, 900_000L, true, artworkUri, actionsJson));
 
         Bundle active = app.getContentResolver().call(
                 MediaStateProvider.AUTHORITY,
@@ -84,15 +87,18 @@ public final class MediaStateProviderTest {
         assertEquals(900_000L, active.getLong(SystemUiMediaState.KEY_POSITION_ELAPSED_MS));
         assertTrue(active.getBoolean(SystemUiMediaState.KEY_CAN_SEEK));
         assertEquals(artworkUri, active.getString(SystemUiMediaState.KEY_ARTWORK_URI));
+        assertEquals(actionsJson, active.getString(SystemUiMediaState.KEY_CUSTOM_ACTIONS));
 
         assertNull(provider.call("unknownMethod", null, null));
     }
 
     @Test public void queryReturnsSingleRowCursorWithPopupColumnsAndNotificationUri() {
         String artworkUri = SystemUiMediaState.artworkUriFor("content://source/cover.jpg", 5L);
+        String actionsJson = SystemUiMediaState.encodeCustomActions(java.util.List.of(
+                new MediaCustomAction("SHUFFLE", "Shuffle", 7, "com.aimp.player")));
         MediaStateProvider.setCurrentState(new SystemUiMediaState(
                 true, false, "Song", "Artist", "AIMP", "com.aimp.player", 777_000L,
-                190_000L, 30_000L, 500_000L, true, artworkUri));
+                190_000L, 30_000L, 500_000L, true, artworkUri, actionsJson));
 
         Uri uri = MediaStateProvider.contentUri();
         assertEquals("content://com.mmwtl.atlasmediawidget.media/state", uri.toString());
@@ -127,6 +133,8 @@ public final class MediaStateProviderTest {
                     SystemUiMediaState.KEY_CAN_SEEK)));
             assertEquals(artworkUri, cursor.getString(cursor.getColumnIndexOrThrow(
                     SystemUiMediaState.KEY_ARTWORK_URI)));
+            assertEquals(actionsJson, cursor.getString(cursor.getColumnIndexOrThrow(
+                    SystemUiMediaState.KEY_CUSTOM_ACTIONS)));
             assertEquals(uri, cursor.getNotificationUri());
         }
 

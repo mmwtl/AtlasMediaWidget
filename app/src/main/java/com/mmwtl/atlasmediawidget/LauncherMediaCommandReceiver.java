@@ -5,17 +5,19 @@ import android.content.Context;
 import android.content.Intent;
 
 /**
- * Transport, seek and open commands from AtlasLauncher gestures and custom SystemUI status bar /
- * media popup. Only play/pause, next, previous, open and seek are accepted, so the receiver has
- * no permission. A command runs only on the already running OverlayService and its connected
- * Bridge client; otherwise it is dropped without starting or binding anything. For an ordered
- * broadcast the result data names the command actually sent (PLAY, PAUSE, NEXT, PREVIOUS, OPEN
- * or SEEK_TO); a dropped command leaves it null.
+ * Transport, seek, custom action and open commands from AtlasLauncher gestures and custom SystemUI
+ * status bar / media popup. Only play/pause, next, previous, open, seek and active custom actions
+ * are accepted, so the receiver has no permission. A command runs only on the already running
+ * OverlayService and its connected Bridge client; otherwise it is dropped without starting or
+ * binding anything. For an ordered broadcast the result data names the command actually sent
+ * (PLAY, PAUSE, NEXT, PREVIOUS, OPEN, SEEK_TO or CUSTOM_ACTION); a dropped command leaves it null.
  */
 public final class LauncherMediaCommandReceiver extends BroadcastReceiver {
     static final String ACTION_MEDIA_COMMAND = "com.mmwtl.atlasmediawidget.action.MEDIA_COMMAND";
     static final String EXTRA_COMMAND = "command";
     static final String EXTRA_POSITION_MS = "position_ms";
+    static final String EXTRA_CUSTOM_ACTION = "custom_action";
+    static final String EXTRA_PACKAGE_NAME = "package_name";
 
     @Override public void onReceive(Context context, Intent intent) {
         if (intent == null || !ACTION_MEDIA_COMMAND.equals(intent.getAction())) return;
@@ -34,6 +36,13 @@ public final class LauncherMediaCommandReceiver extends BroadcastReceiver {
                 return;
             }
             sent = service.executeLauncherSeek(positionMs);
+        } else if ("CUSTOM_ACTION".equals(command)) {
+            String customAction = customAction(intent);
+            if (customAction == null) {
+                AppLog.info("Launcher media command CUSTOM_ACTION ignored: missing or invalid custom_action");
+                return;
+            }
+            sent = service.executeLauncherCustomAction(customAction, expectedPackage(intent));
         } else {
             sent = service.executeLauncherCommand(command);
         }
@@ -47,6 +56,26 @@ public final class LauncherMediaCommandReceiver extends BroadcastReceiver {
         return positionMs >= 0L ? positionMs : -1L;
     }
 
+    /** Extracts a non-blank {@code custom_action} extra within length bounds, or {@code null}. */
+    static String customAction(Intent intent) {
+        if (intent == null) return null;
+        String value = intent.getStringExtra(EXTRA_CUSTOM_ACTION);
+        if (value == null || value.isBlank() || value.length() > PlayerActionFilter.MAX_ID_LENGTH) {
+            return null;
+        }
+        return value;
+    }
+
+    /** Optional {@code package_name} guard extra for {@code CUSTOM_ACTION}, or {@code null}. */
+    static String expectedPackage(Intent intent) {
+        if (intent == null) return null;
+        String value = intent.getStringExtra(EXTRA_PACKAGE_NAME);
+        if (value == null || value.isBlank() || value.length() > PlayerActionFilter.MAX_ID_LENGTH) {
+            return null;
+        }
+        return value.trim();
+    }
+
     /** The command reported to the launcher; TOGGLE becomes PAUSE while playing, else PLAY. */
     static String reported(String transport, boolean playing) {
         if ("TOGGLE".equals(transport)) return playing ? "PAUSE" : "PLAY";
@@ -57,7 +86,7 @@ public final class LauncherMediaCommandReceiver extends BroadcastReceiver {
     static String command(String value) {
         if (value == null) return null;
         return switch (value) {
-            case "PLAY_PAUSE", "NEXT", "PREVIOUS", "OPEN", "SEEK_TO" -> value;
+            case "PLAY_PAUSE", "NEXT", "PREVIOUS", "OPEN", "SEEK_TO", "CUSTOM_ACTION" -> value;
             default -> null;
         };
     }

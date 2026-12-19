@@ -203,6 +203,60 @@ public final class OverlayServiceSystemUiTest {
         assertEquals(55_000L, bridgeCommands.get(0).getLong(MediaBridgeContract.K_COMMAND_POSITION));
     }
 
+    @Test public void publishesSelectedCustomActionsAndRoutesCustomActionCommand() throws Exception {
+        OverlayService service = controller.get();
+        awaitBridgeRegistered();
+        Prefs prefs = new Prefs(app);
+        String pkg = "ru.yandex.music";
+        prefs.putPlayerActionsCount(2);
+        prefs.putPlayerActionRules(pkg,
+                List.of("LIKE", "DISLIKE", "SHUFFLE"),
+                List.of("DISLIKE"),
+                List.of("SHUFFLE", "LIKE", "DISLIKE"));
+
+        List<MediaCustomAction> actions = List.of(
+                new MediaCustomAction("LIKE", "Нравится", 11, pkg),
+                new MediaCustomAction("DISLIKE", "Не нравится", 12, pkg),
+                new MediaCustomAction("SHUFFLE", "Перемешать", 13, pkg));
+        service.onSnapshot(new MediaSnapshot(MediaBridgeContract.VERSION, 1L, 1L, true, 0, "",
+                MediaSource.Id.ONLINE, "", List.of(), pkg, "Яндекс Музыка", "t1",
+                "Song", "Artist", "", 180_000L, 10_000L, 100_000L, 1f,
+                MediaSnapshot.STATE_PLAYING, 0, "", 0, MediaBridgeContract.CAP_PLAY, "", 0L,
+                actions));
+
+        String publishedJson = MediaStateProvider.currentState().customActionsJson;
+        assertEquals(SystemUiMediaState.encodeCustomActions(List.of(actions.get(2), actions.get(0))),
+                publishedJson);
+
+        LauncherMediaCommandReceiver receiver = new LauncherMediaCommandReceiver();
+        // Wrong owner package guard or unknown action -> ignored.
+        receiver.onReceive(app, new Intent(LauncherMediaCommandReceiver.ACTION_MEDIA_COMMAND)
+                .putExtra(LauncherMediaCommandReceiver.EXTRA_COMMAND, "CUSTOM_ACTION")
+                .putExtra(LauncherMediaCommandReceiver.EXTRA_CUSTOM_ACTION, "LIKE")
+                .putExtra(LauncherMediaCommandReceiver.EXTRA_PACKAGE_NAME, "com.other.player"));
+        receiver.onReceive(app, new Intent(LauncherMediaCommandReceiver.ACTION_MEDIA_COMMAND)
+                .putExtra(LauncherMediaCommandReceiver.EXTRA_COMMAND, "CUSTOM_ACTION")
+                .putExtra(LauncherMediaCommandReceiver.EXTRA_CUSTOM_ACTION, "UNKNOWN"));
+        // Valid active custom action -> forwarded to bridge with owner package.
+        receiver.onReceive(app, new Intent(LauncherMediaCommandReceiver.ACTION_MEDIA_COMMAND)
+                .putExtra(LauncherMediaCommandReceiver.EXTRA_COMMAND, "CUSTOM_ACTION")
+                .putExtra(LauncherMediaCommandReceiver.EXTRA_CUSTOM_ACTION, "LIKE")
+                .putExtra(LauncherMediaCommandReceiver.EXTRA_PACKAGE_NAME, pkg));
+
+        awaitBridgeCommands(1);
+        assertEquals(1, bridgeCommands.size());
+        assertEquals("CUSTOM_ACTION", bridgeCommands.get(0).getString(MediaBridgeContract.K_COMMAND));
+        assertEquals("LIKE", bridgeCommands.get(0).getString(MediaBridgeContract.K_COMMAND_CUSTOM_ACTION));
+        assertEquals(pkg, bridgeCommands.get(0).getString(MediaBridgeContract.K_COMMAND_PLAYER_PACKAGE));
+
+        // Updating custom action prefs republishes SystemUI state with the new selection.
+        prefs.putPlayerActionsCount(1);
+        service.onStartCommand(new Intent(app, OverlayService.class)
+                .setAction(OverlayService.ACTION_REFRESH_STYLE), 0, 1);
+        assertEquals(SystemUiMediaState.encodeCustomActions(List.of(actions.get(2))),
+                MediaStateProvider.currentState().customActionsJson);
+    }
+
     private void awaitBridgeRegistered() throws InterruptedException {
         long deadline = System.nanoTime() + 2_000_000_000L;
         while (System.nanoTime() < deadline) {
