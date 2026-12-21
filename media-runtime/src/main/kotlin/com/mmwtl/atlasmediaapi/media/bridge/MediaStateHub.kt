@@ -24,7 +24,6 @@ class MediaStateHub(
     private val artworkRepository: ArtworkRepository,
     private val radioCatalogRepository: RadioCatalogRepository? = null,
     private val clusterMediaBridge: com.mmwtl.atlasmediaapi.media.cluster.ClusterMediaBridge? = null,
-    private val carPlayArtworkProvider: () -> NormalizedArtwork? = { null },
     private val onActiveSourceLost: (lostSource: BridgeAudioSource, wasPlaying: Boolean) -> Unit = { _, _ -> },
     /** Whether PLAY can start the configured Online player after its session is gone. */
     private val canStartOnlinePlayer: () -> Boolean = { false },
@@ -118,7 +117,6 @@ class MediaStateHub(
         reportedLostSources.remove(selected)
         clusterMediaBridge?.setActiveSource(selected)
         onlineSourcePolicy.onAudioSource(selected)
-        val cachedCarPlay = if (selected == BridgeAudioSource.CPAA) carPlayArtworkProvider() else null
         val snapshotBefore = repository.snapshot()
         val sourceChanged = snapshotBefore.effectiveOneOsSourceName() != selected.name
         if (sourceChanged) latestArtworkRequest.incrementAndGet()
@@ -127,11 +125,7 @@ class MediaStateHub(
                 selected == BridgeAudioSource.ONLINE &&
                 isOpenHeadunitPackage(before.ownerPackage)
             val displaySelected = if (keepOpenHeadunit) BridgeAudioSource.CPAA else selected
-            val newArtworkUri = when {
-                cachedCarPlay != null && cachedCarPlay.uri.isNotBlank() -> cachedCarPlay.uri
-                sourceChanged -> ""
-                else -> before.artworkUri
-            }
+            val newArtworkUri = if (sourceChanged) "" else before.artworkUri
             // A source selected while OneOS was away starts without the previous source's track.
             (if (sourceChanged) before.withoutMedia() else before).copy(
                 backendConnected = true,
@@ -234,7 +228,6 @@ class MediaStateHub(
             }
             clusterMediaBridge?.setActiveSource(selected)
             onlineSourcePolicy.onAudioSource(selected)
-            val cachedCarPlay = if (selected == BridgeAudioSource.CPAA) carPlayArtworkProvider() else null
             repository.update { before ->
                 val keepOpenHeadunit = selected == BridgeAudioSource.ONLINE &&
                     pending?.displayTarget != BridgeAudioSource.ONLINE &&
@@ -242,11 +235,7 @@ class MediaStateHub(
                 val displaySelected = if (keepOpenHeadunit) BridgeAudioSource.CPAA else selected
                 val sourceChanged = before.effectiveOneOsSourceName() != selected.name ||
                     before.audioSource != displaySelected.name
-                val newArtworkUri = when {
-                    cachedCarPlay != null && cachedCarPlay.uri.isNotBlank() -> cachedCarPlay.uri
-                    sourceChanged -> ""
-                    else -> before.artworkUri
-                }
+                val newArtworkUri = if (sourceChanged) "" else before.artworkUri
                 (if (sourceChanged) before.withoutMedia() else before).copy(
                     audioSource = displaySelected.name,
                     appSource = appSource.name,
@@ -743,8 +732,9 @@ class MediaStateHub(
             val isPlaying = info.playbackStatus == 1
             val androidState = if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
             markPlayingIfActive(isPlaying)
+            val changed = title.isNotBlank() && (title != snapshot.title ||
+                (artist.isNotBlank() && artist != snapshot.artist))
             repository.update { before ->
-                val sameMedia = before.mediaId == mediaId
                 before.copy(
                     ownerPackage = "com.autolink.carplay",
                     ownerApp = BridgeAudioSource.CPAA.name,
@@ -757,36 +747,28 @@ class MediaStateHub(
                     speed = if (isPlaying) 1f else 0f,
                     playbackState = androidState,
                     capabilities = BridgeAudioSource.CPAA.defaultCapabilities(),
-                    artworkUri = if (sameMedia) before.artworkUri else before.artworkUri,
-                    artworkRevision = before.artworkRevision,
+                    artworkUri = if (changed) "" else before.artworkUri,
+                    artworkRevision = if (changed && before.artworkUri.isNotBlank()) {
+                        before.artworkRevision + 1L
+                    } else before.artworkRevision,
                 )
             }
+            if (changed) cpaaArtworkFallback.onNativeTrackChanged()
         }
     }
 
     fun onCarPlayNativeArtwork(artwork: NormalizedArtwork, nowPlaying: NowPlayingInfo?) {
         synchronized(mediaCallbackLock) {
+            if (artwork.uri.isBlank()) return
             val snapshot = repository.snapshot()
+            val title = nowPlaying?.mediaItemTitle.orEmpty()
+            val artist = nowPlaying?.mediaItemArtist.orEmpty()
             if (snapshot.audioSource == BridgeAudioSource.CPAA.name &&
-                !isOpenHeadunitPackage(snapshot.ownerPackage) &&
-                artwork.uri.isNotBlank()
+                !isOpenHeadunitPackage(snapshot.ownerPackage) && snapshot.title.isBlank()
             ) {
-                repository.update { before ->
-                    val updatedTitle = if (before.title.isBlank() && nowPlaying != null && !nowPlaying.mediaItemTitle.isNullOrBlank()) {
-                        nowPlaying.mediaItemTitle.orEmpty()
-                    } else before.title
-                    val updatedArtist = if (before.artist.isBlank() && nowPlaying != null && !nowPlaying.mediaItemArtist.isNullOrBlank()) {
-                        nowPlaying.mediaItemArtist.orEmpty()
-                    } else before.artist
-                    val sameUri = before.artworkUri == artwork.uri
-                    before.copy(
-                        title = updatedTitle,
-                        artist = updatedArtist,
-                        artworkUri = artwork.uri,
-                        artworkRevision = if (sameUri) before.artworkRevision else before.artworkRevision + 1L,
-                    )
-                }
+                repository.update { it.copy(title = title, artist = it.artist.ifBlank { artist }) }
             }
+            cpaaArtworkFallback.onNativeArtwork(title, artist, artwork.uri)
         }
     }
 
@@ -806,7 +788,9 @@ class MediaStateHub(
             ?: stableMediaId(data.name.orEmpty(), data.artist.orEmpty())
         repository.update { before ->
             val effectiveOwner = ownerPackage.ifBlank { before.ownerPackage }
-            val sameMedia = before.mediaId == mediaId && before.ownerPackage == effectiveOwner
+            val sameMedia = before.mediaId == mediaId && before.ownerPackage == effectiveOwner ||
+                (source == MediaCenterConstant.AudioSource.AUDIO_SOURCE_CPAA &&
+                    !data.name.isNullOrBlank() && before.title == data.name && before.artist == data.artist.orEmpty())
             before.copy(
                 ownerPackage = effectiveOwner,
                 ownerApp = if (ownerPackage.isNotBlank()) nativeOwnerLabel(source) else before.ownerApp,
@@ -842,17 +826,6 @@ class MediaStateHub(
         }
         val artwork = ArtworkInput(data.albumCover, data.albumCoverUri.orEmpty())
         if (source == MediaCenterConstant.AudioSource.AUDIO_SOURCE_CPAA) {
-            val cachedCarPlay = carPlayArtworkProvider()
-            if (cachedCarPlay != null && cachedCarPlay.uri.isNotBlank()) {
-                repository.update { before ->
-                    if (before.artworkUri != cachedCarPlay.uri) {
-                        before.copy(
-                            artworkUri = cachedCarPlay.uri,
-                            artworkRevision = before.artworkRevision + 1L,
-                        )
-                    } else before
-                }
-            }
             cpaaArtworkFallback.onOneOsTrack(artwork)
         } else {
             normalizeArtwork(ownerPackage, mediaId, artwork.bitmap, artwork.sourceUri)

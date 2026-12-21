@@ -2,6 +2,7 @@ package com.mmwtl.atlasmediaapi.media.bridge
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import com.autolink.carplay.common.data.iap.NowPlayingInfo
 import com.geely.lib.oneosapi.mediacenter.bean.MediaData
 import com.geely.lib.oneosapi.mediacenter.constant.MediaCenterConstant
 import kotlinx.coroutines.CoroutineScope
@@ -16,6 +17,26 @@ import org.robolectric.RuntimeEnvironment
 @RunWith(RobolectricTestRunner::class)
 class MediaStateHubArtworkTest {
     private val bt = MediaCenterConstant.AudioSource.AUDIO_SOURCE_BT
+
+    @Test
+    fun `alternating CarPlay and OneOS metadata keeps a single artwork revision`() {
+        val fixture = fixture()
+        val cpaa = MediaCenterConstant.AudioSource.AUDIO_SOURCE_CPAA
+        fixture.hub.onBackendConnected(cpaa, MediaCenterConstant.AppSource.UNKNOWN, emptyMap())
+        val info = NowPlayingInfo().apply {
+            mediaItemTitle = "Song"
+            mediaItemArtist = "Artist"
+        }
+        fixture.hub.onCarPlayNowPlaying(info)
+        fixture.hub.onCarPlayNativeArtwork(NormalizedArtwork("native", "content://native"), info)
+        val revision = fixture.repository.snapshot().artworkRevision
+        repeat(4) {
+            fixture.hub.onOneOsMediaData(cpaa, track(cover = "content://other"))
+            fixture.hub.onCarPlayNowPlaying(info)
+            assertEquals("content://native", fixture.repository.snapshot().artworkUri)
+            assertEquals(revision, fixture.repository.snapshot().artworkRevision)
+        }
+    }
 
     @Test
     fun `same artwork input is normalized again after a failed read`() {

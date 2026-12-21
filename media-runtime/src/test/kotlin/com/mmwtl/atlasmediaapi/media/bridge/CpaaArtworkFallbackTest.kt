@@ -73,6 +73,24 @@ class CpaaArtworkFallbackTest {
     )
 
     @Test
+    fun `native artwork survives repeated OneOS updates and pending callbacks until track changes`() {
+        val fixture = fixture(track("1", "Song", "Artist"))
+        val input = ArtworkInput(sourceUri = "oneos")
+        fixture.fallback.onOneOsTrack(input)
+        fixture.fallback.onNativeArtwork("Song", "Artist", "native")
+        val revision = fixture.repository.snapshot().artworkRevision
+        fixture.normalizer.complete(0, "late")
+        repeat(5) { fixture.fallback.onOneOsTrack(input) }
+        assertEquals(1, fixture.normalizer.requests.size)
+        assertEquals("native", fixture.repository.snapshot().artworkUri)
+        assertEquals(revision, fixture.repository.snapshot().artworkRevision)
+        fixture.repository.setTrack(track("2", "Next", "Artist"))
+        fixture.fallback.onOneOsTrack(input)
+        fixture.normalizer.complete(1, "next")
+        assertEquals("next", fixture.repository.snapshot().artworkUri)
+    }
+
+    @Test
     fun `matching CarPlay session fills missing CPAA artwork`() {
         val fixture = fixture(track("oneos-id", "Song", "Artist"))
 

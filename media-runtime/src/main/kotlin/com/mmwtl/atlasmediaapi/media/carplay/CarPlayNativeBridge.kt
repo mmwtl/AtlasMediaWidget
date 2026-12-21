@@ -62,13 +62,9 @@ class CarPlayNativeBridge(
         private set
     var lastNowPlaying: NowPlayingInfo? = null
         private set
-    var currentArtwork: NormalizedArtwork = NormalizedArtwork("", "")
-        private set
 
     val isPlaying: Boolean
         get() = lastNowPlaying?.playbackStatus == 1
-
-    fun getCachedArtwork(): NormalizedArtwork? = currentArtwork.takeIf { it.uri.isNotBlank() }
 
     fun play(): Boolean = sendMediaCommand(IAP_HID_PLAYBACK_PLAY)
 
@@ -272,9 +268,9 @@ class CarPlayNativeBridge(
         }
 
         if (input != null) {
+            val track = lastNowPlaying
             artworkRepository.normalize(input) { normalized ->
-                currentArtwork = normalized
-                onArtworkUpdated(normalized, lastNowPlaying)
+                onArtworkUpdated(normalized, track)
             }
         }
     }

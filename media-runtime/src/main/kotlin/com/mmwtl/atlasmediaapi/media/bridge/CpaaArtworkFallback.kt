@@ -87,7 +87,7 @@ class CpaaArtworkFallback(
     private enum class Origin { ONE_OS, MEDIA_SESSION }
 
     private data class PendingRequest(
-        val sequence: Long,
+        val requestId: Long,
         val track: ArtworkTrackIdentity,
         val input: ArtworkInput,
         val origin: Origin,
@@ -99,6 +99,42 @@ class CpaaArtworkFallback(
     private var sessionCandidate: SessionArtworkCandidate? = null
     private var oneOsArtworkAvailable = false
     private var fallbackApplied = false
+
+    private var nativeTrack: ArtworkTrackIdentity? = null
+    private var nativeUri = ""
+
+    fun onNativeArtwork(title: String, artist: String, uri: String) = synchronized(lock) {
+        val snapshot = repository.snapshot()
+        val active = snapshot.audioSource == BridgeAudioSource.CPAA.name &&
+            !isOpenHeadunitPackage(snapshot.ownerPackage)
+        val track = if (title.isNotBlank()) ArtworkTrackIdentity("", title, artist)
+            else if (active) snapshot.artworkTrack() else return@synchronized
+        nativeTrack = track
+        nativeUri = uri
+        if (active) applyNativeArtwork(snapshot.artworkTrack())
+    }
+
+    fun onNativeTrackChanged() = synchronized(lock) {
+        sequence++
+        currentTrack = null
+        oneOsArtworkAvailable = false
+        fallbackApplied = false
+        applyNativeArtwork(repository.snapshot().artworkTrack())
+    }
+
+    private fun applyNativeArtwork(track: ArtworkTrackIdentity): Boolean {
+        val native = nativeTrack ?: return false
+        if (native.normalizedTitle.isBlank() || native.normalizedTitle != track.normalizedTitle ||
+            (native.normalizedArtist.isNotBlank() && track.normalizedArtist.isNotBlank() &&
+                native.normalizedArtist != track.normalizedArtist)
+        ) return false
+        sequence++
+        currentTrack = track
+        oneOsArtworkAvailable = true
+        fallbackApplied = false
+        publishArtwork(nativeUri)
+        return true
+    }
 
     fun onBridgeStateChanged() {
         val shouldClear = synchronized(lock) {
@@ -133,6 +169,7 @@ class CpaaArtworkFallback(
                 null
             } else {
                 val track = snapshot.artworkTrack()
+                if (applyNativeArtwork(track)) return
                 val trackChanged = currentTrack?.isSameOneOsTrack(track) != true
                 if (trackChanged) {
                     sequence++
@@ -201,7 +238,7 @@ class CpaaArtworkFallback(
     private fun PendingRequest.start() {
         normalizer.normalize(input) { normalized ->
             val uriToPublish = synchronized(lock) {
-                if (sequence != this.sequence) return@normalize
+                if (sequence != requestId) return@normalize
                 val snapshot = repository.snapshot()
                 if (!snapshot.backendConnected || snapshot.audioSource != BridgeAudioSource.CPAA.name) {
                     return@normalize
@@ -238,7 +275,9 @@ class CpaaArtworkFallback(
                     }
                 }
             }
-            if (uriToPublish != null) publishArtwork(uriToPublish)
+            synchronized(lock) {
+                if (sequence == requestId && uriToPublish != null) publishArtwork(uriToPublish)
+            }
         }
     }
 

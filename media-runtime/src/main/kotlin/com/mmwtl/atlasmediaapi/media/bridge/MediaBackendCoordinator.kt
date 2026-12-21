@@ -52,7 +52,6 @@ class MediaBackendCoordinator(
         artworkRepository = artworkRepository,
         radioCatalogRepository = radioCatalogRepository,
         clusterMediaBridge = clusterMediaBridge,
-        carPlayArtworkProvider = { if (::carPlayBridge.isInitialized) carPlayBridge.getCachedArtwork() else null },
         onActiveSourceLost = ::handleActiveSourceLost,
         canStartOnlinePlayer = { preferences.defaultMediaPackage.isNotBlank() },
         onOpenHeadunitSessionVanished = ::scheduleOpenHeadunitDisconnectFallback,
