@@ -55,6 +55,7 @@ public final class MediaStateProviderTest {
         assertEquals("", initial.getString(SystemUiMediaState.KEY_ARTIST));
         assertEquals("", initial.getString(SystemUiMediaState.KEY_SOURCE));
         assertEquals("", initial.getString(SystemUiMediaState.KEY_PACKAGE_NAME));
+        assertEquals(0, initial.getInt(SystemUiMediaState.KEY_PLAYER_ICON, -1));
         assertEquals(0L, initial.getLong(SystemUiMediaState.KEY_UPDATED_AT));
         assertEquals(-1L, initial.getLong(SystemUiMediaState.KEY_DURATION_MS));
         assertEquals(-1L, initial.getLong(SystemUiMediaState.KEY_POSITION_MS));
@@ -81,6 +82,7 @@ public final class MediaStateProviderTest {
         assertEquals("Кино", active.getString(SystemUiMediaState.KEY_ARTIST));
         assertEquals("Яндекс Музыка", active.getString(SystemUiMediaState.KEY_SOURCE));
         assertEquals("ru.yandex.music", active.getString(SystemUiMediaState.KEY_PACKAGE_NAME));
+        assertEquals(R.drawable.ic_player_yandexmusic, active.getInt(SystemUiMediaState.KEY_PLAYER_ICON));
         assertEquals(123_456L, active.getLong(SystemUiMediaState.KEY_UPDATED_AT));
         assertEquals(245_000L, active.getLong(SystemUiMediaState.KEY_DURATION_MS));
         assertEquals(61_000L, active.getLong(SystemUiMediaState.KEY_POSITION_MS));
@@ -107,6 +109,8 @@ public final class MediaStateProviderTest {
             assertNotNull(cursor);
             assertEquals(1, cursor.getCount());
             assertTrue(cursor.moveToFirst());
+            assertEquals(R.drawable.ic_player_aimp, cursor.getInt(cursor.getColumnIndexOrThrow(
+                    SystemUiMediaState.KEY_PLAYER_ICON)));
             assertEquals(1, cursor.getInt(cursor.getColumnIndexOrThrow(
                     SystemUiMediaState.KEY_PROTOCOL_VERSION)));
             assertEquals(1, cursor.getInt(cursor.getColumnIndexOrThrow(

@@ -423,6 +423,9 @@ plain unordered broadcast is still accepted without a reply.
   - `artist` (`String`);
   - `source` (`String`);
   - `package_name` (`String`, пустая строка для штатных источников OneOS);
+  - `player_icon_res_id` (необязательный `int`) — ресурс монохромного логотипа из
+    `PlayerIconStyle.CURATED` в установленном APK AtlasMediaWidget. При отсутствии логотипа — 0.
+    При добавлении плеера обновляйте каталог виджета. Идентификатор не сохраняйте между обновлениями APK;
   - `updated_at` (`long`, `System.currentTimeMillis()`);
   - `duration_ms` (`long`, длительность в мс или `-1`, если неизвестна / неактивно);
   - `position_ms` (`long`, позиция воспроизведения в мс на момент `position_elapsed_ms`, ограничена
@@ -460,7 +463,7 @@ plain unordered broadcast is still accepted without a reply.
     всеми ключами выше; `query(uri, ...)` возвращает однострочный `MatrixCursor` с колонками
     `protocol_version`, `active` (`0`/`1`), `playing` (`0`/`1`), `title`, `artist`, `source`,
     `package_name`, `updated_at`, `duration_ms`, `position_ms`, `position_elapsed_ms`, `can_seek`
-    (`0`/`1`), `artwork_uri`, `custom_actions` и установленным `notificationUri`;
+    (`0`/`1`), `artwork_uri`, `custom_actions`, `player_icon_res_id` и установленным `notificationUri`;
   - миниатюра обложки: URI `content://com.mmwtl.atlasmediawidget.media/artwork/<token>`
     (MIME `image/png`, только чтение через `openInputStream` / `openFileDescriptor(..., "r")`).
     Миниатюра до `256×256` px декодируется и сжимается **лениво** при первом обращении `openFile`
@@ -480,6 +483,8 @@ bar and media popup (`com.android.systemui` and debug preview `com.ecarx.systemu
   - `protocol_version` (`int = 1`), `active` (`boolean`), `playing` (`boolean`), `title` (`String`),
     `artist` (`String`), `source` (`String`), `package_name` (`String`, empty for native OneOS
     sources), `updated_at` (`long`, `System.currentTimeMillis()`);
+  - `player_icon_res_id` (optional `int`) identifies the monochrome logo in the installed
+    AtlasMediaWidget APK using `PlayerIconStyle.CURATED`. Zero means no logo. Do not persist IDs across APK updates;
   - `duration_ms` (`long`, milliseconds or `-1` when unknown / inactive);
   - `position_ms` (`long`, playback position in ms at `position_elapsed_ms`, clamped to
     `duration_ms` when known, or `-1` when unknown / inactive);
@@ -512,8 +517,8 @@ bar and media popup (`com.android.systemui` and debug preview `com.ecarx.systemu
     update). `call("getMediaState", null, null)` returns the same `Bundle`; `query(uri, ...)`
     returns a single-row `MatrixCursor` with columns `protocol_version`, `active` (`0`/`1`),
     `playing` (`0`/`1`), `title`, `artist`, `source`, `package_name`, `updated_at`, `duration_ms`,
-    `position_ms`, `position_elapsed_ms`, `can_seek` (`0`/`1`), `artwork_uri`, `custom_actions` and
-    `setNotificationUri`;
+    `position_ms`, `position_elapsed_ms`, `can_seek` (`0`/`1`), `artwork_uri`, `custom_actions`,
+    `player_icon_res_id` and `setNotificationUri`;
   - artwork thumbnail: URI `content://com.mmwtl.atlasmediawidget.media/artwork/<token>` (MIME
     `image/png`, read-only via `openInputStream` / `openFileDescriptor(..., "r")`). Thumbnails
     (max `256×256` px) are decoded and compressed lazily on first `openFile` on a Binder thread

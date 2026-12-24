@@ -74,6 +74,7 @@ public final class SystemUiMediaPublisherTest {
             assertEquals("Яндекс Музыка", intent.getStringExtra(SystemUiMediaState.KEY_SOURCE));
             assertEquals("ru.yandex.music",
                     intent.getStringExtra(SystemUiMediaState.KEY_PACKAGE_NAME));
+            assertEquals(R.drawable.ic_player_yandexmusic, intent.getIntExtra(SystemUiMediaState.KEY_PLAYER_ICON, 0));
             assertEquals(1_700_000_000_000L,
                     intent.getLongExtra(SystemUiMediaState.KEY_UPDATED_AT, -1L));
             assertEquals(180_000L,

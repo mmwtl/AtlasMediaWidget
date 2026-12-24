@@ -34,6 +34,7 @@ final class SystemUiMediaState {
     static final String KEY_ARTIST = "artist";
     static final String KEY_SOURCE = "source";
     static final String KEY_PACKAGE_NAME = "package_name";
+    static final String KEY_PLAYER_ICON = "player_icon_res_id";
     static final String KEY_UPDATED_AT = "updated_at";
     static final String KEY_DURATION_MS = "duration_ms";
     static final String KEY_POSITION_MS = "position_ms";
@@ -69,7 +70,8 @@ final class SystemUiMediaState {
             KEY_POSITION_ELAPSED_MS,
             KEY_CAN_SEEK,
             KEY_ARTWORK_URI,
-            KEY_CUSTOM_ACTIONS
+            KEY_CUSTOM_ACTIONS,
+            KEY_PLAYER_ICON
     };
 
     static final SystemUiMediaState INACTIVE = new SystemUiMediaState(
@@ -284,8 +286,12 @@ final class SystemUiMediaState {
         return Math.abs(next.positionMs - expected) <= POSITION_JUMP_THRESHOLD_MS;
     }
 
+    private int playerIconResId() {
+        return PlayerIconStyle.CURATED.getOrDefault(packageName, 0);
+    }
+
     Bundle toBundle() {
-        Bundle bundle = new Bundle(14);
+        Bundle bundle = new Bundle(COLUMNS.length);
         bundle.putInt(KEY_PROTOCOL_VERSION, protocolVersion);
         bundle.putBoolean(KEY_ACTIVE, active);
         bundle.putBoolean(KEY_PLAYING, playing);
@@ -293,6 +299,7 @@ final class SystemUiMediaState {
         bundle.putString(KEY_ARTIST, artist);
         bundle.putString(KEY_SOURCE, source);
         bundle.putString(KEY_PACKAGE_NAME, packageName);
+        bundle.putInt(KEY_PLAYER_ICON, playerIconResId());
         bundle.putLong(KEY_UPDATED_AT, updatedAt);
         bundle.putLong(KEY_DURATION_MS, durationMs);
         bundle.putLong(KEY_POSITION_MS, positionMs);
@@ -313,6 +320,7 @@ final class SystemUiMediaState {
             case KEY_ARTIST -> artist;
             case KEY_SOURCE -> source;
             case KEY_PACKAGE_NAME -> packageName;
+            case KEY_PLAYER_ICON -> playerIconResId();
             case KEY_UPDATED_AT -> updatedAt;
             case KEY_DURATION_MS -> durationMs;
             case KEY_POSITION_MS -> positionMs;

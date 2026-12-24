@@ -321,6 +321,18 @@ public final class SystemUiMediaStateTest {
         assertFalse(paused.sameContent(pausedSought));
     }
 
+    @Test public void publishesTheWidgetCatalogWithoutAnIndependentPackageList() {
+        for (var entry : PlayerIconStyle.CURATED.entrySet()) {
+            SystemUiMediaState state = new SystemUiMediaState(
+                    true, false, "Track", "", "Online", entry.getKey(), 1L);
+            assertEquals(entry.getValue(), state.columnValue(SystemUiMediaState.KEY_PLAYER_ICON));
+            assertEquals(entry.getValue().intValue(), state.toBundle().getInt(SystemUiMediaState.KEY_PLAYER_ICON));
+        }
+        SystemUiMediaState unknown = new SystemUiMediaState(
+                true, false, "Track", "", "Online", "unknown.player", 1L);
+        assertEquals(0, unknown.columnValue(SystemUiMediaState.KEY_PLAYER_ICON));
+    }
+
     @Test public void columnValuesMatchProviderContract() {
         String art = SystemUiMediaState.artworkUriFor("content://p/cover.jpg", 4L);
         SystemUiMediaState active = new SystemUiMediaState(
