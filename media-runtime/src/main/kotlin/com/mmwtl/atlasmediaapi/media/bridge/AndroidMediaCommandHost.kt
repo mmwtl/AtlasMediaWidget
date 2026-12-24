@@ -575,8 +575,10 @@ class AndroidMediaCommandHost(
 
     internal fun pauseCompetingSources(owner: String) {
         pauseOtherPlayers(owner)
-        // G636 can resume a paused iPhone after a redundant iAP pause.
-        if (owner != CARPLAY_MEDIA_SESSION_PACKAGE && stateHub?.isCarPlayConfirmed() == true &&
+        // G636 CarPlayService already sends iAP Pause on radio focus gain. A second
+        // press before the phone acknowledges the first can restart CarPlay.
+        if (owner == RADIO_OWNER_PACKAGE || owner == CARPLAY_MEDIA_SESSION_PACKAGE) return
+        if (stateHub?.isCarPlayConfirmed() == true &&
             carPlayBridge?.isPlaying == true && !carPlayBridge.pause()
         ) {
             Timber.w("CarPlay pause was not delivered after %s started", owner)

@@ -96,6 +96,36 @@ class AndroidMediaCommandHostTest {
     }
 
     @Test
+    fun `each playing source pauses competing Online players and OHU but never itself or native Bluetooth`() {
+        val context = RuntimeEnvironment.getApplication()
+        val hub = hub(context, MediaStateRepository())
+        val observer = MediaSessionObserver(context, hub)
+        val host = host(context, observer, AtlasPreferences(context), hub, null, 20L, listOf(1L))
+        val players = listOf("com.aimp.player", "ru.mts.music.android", "com.andrerinas.headunitrevived")
+        val bluetooth = "com.android.bluetooth"
+        for (owner in players + listOf(RADIO_OWNER_PACKAGE, bluetooth, "com.geely.usbservice", CARPLAY_MEDIA_SESSION_PACKAGE)) {
+            val sessions = (players + bluetooth).associateWith { MediaSession(context, it) }
+            try {
+                val controllers = sessions.mapValues { (pkg, session) ->
+                    controller(context, session, pkg).also {
+                        shadowOf(it).setPlaybackState(PlaybackState.Builder()
+                            .setState(PlaybackState.STATE_PLAYING, 0L, 1f).build())
+                        activeControllers(observer) += it
+                    }
+                }
+                host.pauseCompetingSources(owner)
+                controllers.forEach { (pkg, controller) ->
+                    assertEquals("$owner -> $pkg", pkg != owner && pkg != bluetooth,
+                        shadowOf(controller.transportControls).lastPerformedAction == PlaybackState.ACTION_PAUSE)
+                }
+            } finally {
+                activeControllers(observer).clear()
+                sessions.values.forEach { it.release() }
+            }
+        }
+    }
+
+    @Test
     fun `player tile shows the chosen playing player and keeps it for commands`() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         install(context, "com.example.chosen")
@@ -118,6 +148,13 @@ class AndroidMediaCommandHostTest {
                 .build(),
         )
         activeControllers(observer) += chosenController
+        install(context, "com.example.second")
+        val second = MediaSession(context, "second-session")
+        val other = controller(context, second, "com.example.second")
+        shadowOf(other).setPlaybackState(playing)
+        shadowOf(other).setMetadata(MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, "Second track").build())
+        activeControllers(observer) += other
         val host = host(
             context = context,
             observer = observer,
@@ -135,6 +172,13 @@ class AndroidMediaCommandHostTest {
         assertEquals(BridgeAudioSource.ONLINE.name, repository.snapshot().audioSource)
         assertEquals("com.example.chosen", host.currentMediaPackage())
         assertEquals("com.example.chosen", host.preferredOnlineSession()?.packageName)
+        assertEquals(PlaybackState.ACTION_PAUSE, shadowOf(other.transportControls).lastPerformedAction)
+        assertTrue(host.selectPlayer("com.example.second", autoplay = true))
+        assertEquals("com.example.second", repository.snapshot().ownerPackage)
+        assertEquals("Second track", repository.snapshot().title)
+        assertEquals("com.example.second", host.preferredOnlineSession()?.packageName)
+        assertEquals(PlaybackState.ACTION_PAUSE, shadowOf(chosenController.transportControls).lastPerformedAction)
+        second.release()
         chosen.release()
     }
 

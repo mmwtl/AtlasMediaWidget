@@ -245,7 +245,7 @@ class MediaBackendCoordinator(
         onlineClusterJob = scope.launch(Dispatchers.IO) {
             var lastOwner: String? = null
             stateRepository.snapshots.collect { snapshot ->
-                // Both projections can stay connected. Only a new playing owner takes over audio.
+                // Connection or selection alone does not establish playback ownership.
                 val owner = snapshot.playingOwner()
                 if (owner != null && owner != lastOwner &&
                     stateRepository.snapshot().playingOwner() == owner
@@ -834,6 +834,9 @@ internal enum class SourceLossRecoveryResult {
 internal fun MediaSnapshot.playingOwner(): String? {
     if (playbackState != PlaybackState.STATE_PLAYING || ownerPackage.isBlank()) return null
     return when (audioSource) {
+        BridgeAudioSource.RADIO.name -> ownerPackage.takeIf { it == RADIO_OWNER_PACKAGE }
+        BridgeAudioSource.BT.name -> ownerPackage.takeIf { it == "com.android.bluetooth" }
+        BridgeAudioSource.USB.name -> ownerPackage.takeIf { it == "com.geely.usbservice" }
         BridgeAudioSource.CPAA.name -> ownerPackage.takeIf {
             it == CARPLAY_MEDIA_SESSION_PACKAGE || isOpenHeadunitPackage(it)
         }

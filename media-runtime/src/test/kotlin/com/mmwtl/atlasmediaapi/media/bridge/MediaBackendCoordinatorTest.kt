@@ -8,7 +8,7 @@ import org.junit.Test
 
 class MediaBackendCoordinatorTest {
     @Test
-    fun `only confirmed Online or projection playback can pause competing sources`() {
+    fun `only confirmed playback can pause competing sources`() {
         val cp = MediaSnapshot(audioSource = "CPAA", ownerPackage = "com.autolink.carplay",
             playbackState = android.media.session.PlaybackState.STATE_PLAYING)
         val aa = cp.copy(ownerPackage = "com.andrerinas.headunitrevived")
@@ -21,6 +21,12 @@ class MediaBackendCoordinatorTest {
         assertEquals(null, online.copy(playbackState = android.media.session.PlaybackState.STATE_PAUSED).playingOwner())
         assertEquals(null, cp.copy(ownerPackage = "").playingOwner())
         assertEquals(null, aa.copy(audioSource = "RADIO").playingOwner())
+        for ((source, owner) in mapOf("RADIO" to RADIO_OWNER_PACKAGE, "BT" to "com.android.bluetooth",
+            "USB" to "com.geely.usbservice", "ONLINE" to "ru.mts.music.android")) {
+            val active = cp.copy(audioSource = source, ownerPackage = owner)
+            assertEquals(owner, active.playingOwner())
+            assertEquals(null, active.copy(playbackState = android.media.session.PlaybackState.STATE_PAUSED).playingOwner())
+        }
         assertEquals(null, cp.copy(playbackState = android.media.session.PlaybackState.STATE_PAUSED).playingOwner())
     }
 
