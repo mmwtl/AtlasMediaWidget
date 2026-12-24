@@ -54,6 +54,8 @@ class AndroidMediaCommandHost(
         // A player that accepted the browser connection is starting; on a cold head unit boot it
         // may still be loading its process and network source when the shorter wait ends.
         const val BROWSER_SESSION_WAIT_TIMEOUT_MS = 8_000L
+        // MediaCenter takes audio focus asynchronously after it confirms the source.
+        const val STARTUP_PAUSE_DELAY_MS = 500L
         val SOURCE_STATE_REFRESH_DELAYS_MS = listOf(0L, 200L, 500L, 1_000L)
     }
 
@@ -624,7 +626,12 @@ class AndroidMediaCommandHost(
                     packageName = configuredOnlinePackage,
                     autoplay = autoplay,
                     returnHomeAfterLaunch = preferences.minimizeOnlinePlayerAfterAutostart,
-                )
+                ).also { launched ->
+                    if (launched && !autoplay) {
+                        delay(STARTUP_PAUSE_DELAY_MS)
+                        pauseIdleOnlineSession()
+                    }
+                }
             }
             if (!autoplay) {
                 val sessionPackage = preferredOnlineSession()?.packageName
@@ -668,7 +675,20 @@ class AndroidMediaCommandHost(
             rememberOnlineSessionBeforeLeaving(center, oneOsSource)
             val alreadyOnBluetooth = oneOsSource == MediaCenterConstant.AudioSource.AUDIO_SOURCE_BT &&
                 runCatching { center.currentAudioSource }.getOrNull() == oneOsSource
-            val sourceConfirmed = if (alreadyOnBluetooth) {
+            // Requesting a source may take audio focus even when the source is already selected.
+            // Startup without autoplay must not take it: OneOS would start playing when a call or
+            // the voice assistant returns the focus.
+            val startupWithoutAutoplay = launchConfiguredOnlinePackage && !autoplay
+            val alreadySelectedAtStartup = startupWithoutAutoplay &&
+                runCatching { center.currentAudioSource }.getOrNull() == oneOsSource
+            Timber.i(
+                "Source request %s: current=%s focused=%s startupWithoutAutoplay=%b",
+                oneOsSource,
+                runCatching { center.currentAudioSource }.getOrNull(),
+                runCatching { center.focusedAudioSource }.getOrNull(),
+                startupWithoutAutoplay,
+            )
+            val sourceConfirmed = if (alreadyOnBluetooth || alreadySelectedAtStartup) {
                 true
             } else {
                 sourceSwitch.requestAndConfirm(
@@ -725,6 +745,7 @@ class AndroidMediaCommandHost(
             } else {
                 autoplayConfirmedSource(center, sourceSwitch, oneOsSource)
             }
+            if (startupWithoutAutoplay) holdPausedAfterStartup(center, oneOsSource)
             refreshConfirmedSourceState(center, oneOsSource)
             operationSucceeded
         }.onFailure(Timber::e).getOrDefault(false)
@@ -734,6 +755,58 @@ class AndroidMediaCommandHost(
                     onSourceSwitchFailed()
                 }
             }
+    }
+
+    /**
+     * Startup selected [target] without playback. Tells its player explicitly that it is paused, so
+     * the end of a call or a voice assistant phrase (audio focus gain) does not start it. A source
+     * that already plays is left alone. CarPlay is controlled by the phone and is not touched.
+     */
+    private suspend fun holdPausedAfterStartup(
+        center: MediaCenterManager,
+        target: MediaCenterConstant.AudioSource,
+    ) {
+        delay(STARTUP_PAUSE_DELAY_MS)
+        if (runCatching { center.currentAudioSource }.getOrNull() != target) return
+        when (target) {
+            MediaCenterConstant.AudioSource.AUDIO_SOURCE_RADIO -> {
+                val radio = center.radioManager
+                if (runCatching { isRadioPlaying(radio.radioStatus) }.getOrDefault(true)) return
+                val sent = runCatching { radio.pause() }.onFailure(Timber::w).getOrDefault(false)
+                Timber.i("Startup without autoplay: radio pause sent=%b", sent)
+            }
+
+            MediaCenterConstant.AudioSource.AUDIO_SOURCE_BT,
+            MediaCenterConstant.AudioSource.AUDIO_SOURCE_USB,
+            MediaCenterConstant.AudioSource.AUDIO_SOURCE_YUNTING,
+            MediaCenterConstant.AudioSource.AUDIO_SOURCE_ONLINE -> {
+                if (target == MediaCenterConstant.AudioSource.AUDIO_SOURCE_ONLINE &&
+                    !pauseIdleOnlineSession()
+                ) return
+                val adapter = center.musicAdapterManager
+                val playing = runCatching {
+                    adapter.currentPlayState == MediaCenterConstant.PlayState.MUSIC_STATE_PLAY
+                }.getOrDefault(true)
+                if (playing) return
+                val result = runCatching { adapter.pause() }.onFailure(Timber::w).getOrNull()
+                Timber.i("Startup without autoplay: %s pause result=%s", target, result)
+            }
+
+            else -> Unit
+        }
+    }
+
+    /** Sends pause to the Online player unless some player already plays; returns false then. */
+    private fun pauseIdleOnlineSession(): Boolean {
+        val anyPlaying = sessionObserver.getActiveControllers().any {
+            PlayerSessionSelector.isPlaying(it.playbackState?.state)
+        }
+        if (anyPlaying) return false
+        preferredOnlineSession()?.let { session ->
+            Timber.i("Startup without autoplay: pausing %s", session.packageName)
+            session.pause()
+        }
+        return true
     }
 
     private suspend fun autoplayConfirmedSource(
