@@ -30,6 +30,7 @@ LOCAL_ICONS = {
     "murglar.svg": "murglar",
     "musicolet.svg": "musicolet",
     "poweramp.svg": "poweramp",
+    "rmusic-lite.svg": "rmusiclite",
     "stellio.svg": "stellio",
     "vk-music.svg": "vkmusic",
     "vlc.svg": "vlc",

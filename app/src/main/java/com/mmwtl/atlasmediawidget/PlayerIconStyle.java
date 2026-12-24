@@ -51,6 +51,7 @@ final class PlayerIconStyle {
             Map.entry("com.badmanners.murglar2", R.drawable.ic_player_murglar),
             Map.entry("in.krosbits.musicolet", R.drawable.ic_player_musicolet),
             Map.entry("com.maxmpz.audioplayer", R.drawable.ic_player_poweramp),
+            Map.entry("com.icurt.rmusiclite", R.drawable.ic_player_rmusiclite),
             Map.entry("io.stellio.music", R.drawable.ic_player_stellio),
             Map.entry("ru.chan.music", R.drawable.ic_player_wavesofsound),
             Map.entry("ru.yandex.music", R.drawable.ic_player_yandexmusic),
