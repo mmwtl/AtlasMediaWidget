@@ -1,5 +1,7 @@
 package com.mmwtl.atlasmediaapi.media.bridge
 
+import android.media.session.PlaybackState
+import com.geely.lib.oneosapi.mediacenter.constant.MediaCenterConstant.AudioSource
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -53,6 +55,7 @@ class MediaBackendCoordinator(
         radioCatalogRepository = radioCatalogRepository,
         clusterMediaBridge = clusterMediaBridge,
         onActiveSourceLost = ::handleActiveSourceLost,
+        onOnlineInterrupted = ::checkCallInterruption,
         canStartOnlinePlayer = { preferences.defaultMediaPackage.isNotBlank() },
         onOpenHeadunitSessionVanished = ::scheduleOpenHeadunitDisconnectFallback,
     )
@@ -121,6 +124,7 @@ class MediaBackendCoordinator(
     private var reconnectJob: Job? = null
     private var mediaCenterRetryJob: Job? = null
     private var defaultSourceJob: Job? = null
+    private var callRecoveryJob: Job? = null
     private var activeSourceLossJob: Job? = null
     private var activeLostSource: BridgeAudioSource? = null
     private var openHeadunitDisconnectFallbackJob: Job? = null
@@ -268,6 +272,7 @@ class MediaBackendCoordinator(
     fun stopBackend() {
         if (!isBackendStarted) return
         isBackendStarted = false
+        callRecoveryJob?.cancel()
         onlineClusterJob?.cancel()
         onlineClusterJob = null
         clusterMediaBridge.setActiveSource(null)
@@ -565,6 +570,57 @@ class MediaBackendCoordinator(
         }
     }
 
+    // Called under the hub lock. Never read Telecom or OneOS on the callback thread.
+    private fun checkCallInterruption(player: String?) {
+        val generation = commandGate.currentGeneration()
+        scope.launch {
+            if (player == null) {
+                callRecoveryJob?.cancel()
+                return@launch
+            }
+            if (!isBackendStarted || callRecoveryJob?.isActive == true) return@launch
+            callRecoveryJob = scope.launch(Dispatchers.IO) recovery@{
+                val ended = awaitCallEnd(
+                    active = { CallGuard.isCallActive(context) },
+                    stillCurrent = { commandGate.currentGeneration() == generation },
+                )
+                if (!ended) return@recovery
+                // Allow the phone to release focus and the interrupted session to resume.
+                repeat(10) {
+                    delay(500)
+                    if (generation != commandGate.currentGeneration() || CallGuard.isCallActive(context)) return@recovery
+                    if (stateHub.selectedSourceName() != BridgeAudioSource.BT.name) return@repeat
+                    if (it == 0) resyncMediaState()
+                    if (stateHub.selectedSourceName() != BridgeAudioSource.BT.name) return@recovery
+                    if (!resumedAfterCall(player)) return@repeat
+                    commandGate.run(interruptible = true, admittedGeneration = generation) {
+                        val center = apiManager.getMediaCenterManager()?.takeIf { it.isAlive } ?: return@run
+                        val actual = runCatching { center.currentAudioSource }.getOrNull()
+                        if (actual == AudioSource.AUDIO_SOURCE_BT && resumedAfterCall(player) &&
+                            !CallGuard.isCallActive(context) && generation == commandGate.currentGeneration()
+                        ) {
+                            Timber.i("Restoring Online after call for %s", player)
+                            commandHost.setSource(BridgeAudioSource.ONLINE, null, autoplay = false)
+                        }
+                        resyncMediaState()
+                    }
+                    return@recovery
+                }
+            }
+        }
+    }
+
+    private fun resumedAfterCall(player: String): Boolean {
+        val snapshot = stateRepository.snapshot()
+        if (!snapshot.backendConnected || snapshot.audioSource != BridgeAudioSource.BT.name ||
+            snapshot.playbackState == PlaybackState.STATE_PLAYING
+        ) return false
+        val playing = sessionObserver.getActiveControllers().filter {
+            it.playbackState?.state == PlaybackState.STATE_PLAYING
+        }
+        return playing.singleOrNull()?.packageName == player
+    }
+
     private fun handleActiveSourceLost(lostSource: BridgeAudioSource, wasPlaying: Boolean) {
         // Loss callbacks arrive on session and Binder threads; job state belongs to the scope.
         scope.launch { switchAfterSourceLoss(lostSource, wasPlaying) }
@@ -839,4 +895,20 @@ internal suspend fun runSourceLossRecovery(
         }
     }
     return SourceLossRecoveryResult.ABORTED
+}
+
+// Observe only interruptions, never poll Telecom throughout ordinary playback.
+internal suspend fun awaitCallEnd(
+    active: () -> Boolean,
+    stillCurrent: () -> Boolean,
+): Boolean {
+    if (!active()) {
+        delay(CallGuard.CALL_POLL_MS)
+        if (!active()) return false
+    }
+    while (stillCurrent()) {
+        delay(1_000)
+        if (!active()) return stillCurrent()
+    }
+    return false
 }

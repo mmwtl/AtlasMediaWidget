@@ -31,6 +31,7 @@ class MediaStateHub(
     private val onOpenHeadunitSessionVanished: () -> Unit = {},
     /** Normalizes track artwork; the repository unless a test observes the requests. */
     private val trackArtworkNormalizer: ArtworkNormalizer = artworkRepository,
+    private val onOnlineInterrupted: (String?) -> Unit = {},
 ) {
     private data class CachedRadioArtwork(
         val mediaId: String,
@@ -157,6 +158,7 @@ class MediaStateHub(
 
     fun onBackendDisconnected(message: String) {
         synchronized(mediaCallbackLock) {
+            onOnlineInterrupted(null)
             clusterMediaBridge?.setActiveSource(null)
             oneOsCpaaAvailability = false to false
             val before = repository.snapshot()
@@ -212,6 +214,16 @@ class MediaStateHub(
             val selected = audioSource.toBridgeSource()
             val pending = pendingSourceTransition
             if (pending != null && pending.target != selected) return
+            val previous = repository.snapshot()
+            if (selected != BridgeAudioSource.ONLINE && (pending != null || selected != BridgeAudioSource.BT)) {
+                onOnlineInterrupted(null)
+            } else if (selected == BridgeAudioSource.BT &&
+                previous.audioSource == BridgeAudioSource.ONLINE.name &&
+                previous.playbackState == PlaybackState.STATE_PLAYING && previous.ownerPackage.isNotBlank() &&
+                !isOpenHeadunitPackage(previous.ownerPackage)
+            ) {
+                onOnlineInterrupted(previous.ownerPackage)
+            }
             if (pending?.target == selected) pendingSourceTransition = null
             if (selected == BridgeAudioSource.BT && pending == null && openHeadunitWasPlaying != null) {
                 // OneOS may jump to BT moments before OHU's disconnect broadcast arrives; keep OHU
@@ -597,6 +609,12 @@ class MediaStateHub(
             .ifBlank { stableMediaId(title, artist) }
         val actions = state?.actions ?: 0L
         val meaningful = ownerPackage.isNotBlank() && metadata.hasPlayerContent(ownerPackage, state)
+        // Focus loss can pause the session before OneOS announces Bluetooth.
+        if (bridgeState.backendConnected && bridgeState.audioSource == BridgeAudioSource.ONLINE.name &&
+            bridgeState.ownerPackage == ownerPackage && !isOpenHeadunitPackage(ownerPackage) &&
+            bridgeState.playbackState == PlaybackState.STATE_PLAYING &&
+            state?.state == PlaybackState.STATE_PAUSED && pendingSourceTransition == null
+        ) onOnlineInterrupted(ownerPackage)
         if (!meaningful && ownerPackage.isNotBlank() && ownerPackage == bridgeState.ownerPackage) {
             if (metadata.isOpenHeadunitPlaceholder(ownerPackage, state)) {
                 onlineSourcePolicy.onSessionGone()

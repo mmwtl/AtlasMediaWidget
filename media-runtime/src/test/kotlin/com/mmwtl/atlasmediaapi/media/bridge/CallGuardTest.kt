@@ -16,6 +16,19 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class CallGuardTest {
     @Test
+    fun `ordinary interruptions and newer commands do not restore Online`() = runBlocking {
+        assertFalse(awaitCallEnd({ false }, { true }))
+        assertFalse(awaitCallEnd({ true }, { false }))
+    }
+
+    @Test
+    fun `late call signal must clear before restoration`() = runBlocking {
+        val signals = listOf(false, true, true, false).iterator()
+        assertTrue(awaitCallEnd({ signals.next() }, { true }))
+        assertFalse(signals.hasNext())
+    }
+
+    @Test
     fun `call audio modes are recognised`() {
         assertTrue(CallGuard.isCallAudioMode(AudioManager.MODE_IN_CALL))
         assertTrue(CallGuard.isCallAudioMode(AudioManager.MODE_IN_COMMUNICATION))

@@ -23,6 +23,52 @@ import java.time.Duration
 @RunWith(RobolectricTestRunner::class)
 class MediaStateHubTransitionTest {
     @Test
+    fun `spontaneous Bluetooth remembers the playing package and radio cancels it`() {
+        val events = mutableListOf<String?>()
+        val f = fixture(onInterrupted = { events += it })
+        f.repository.update {
+            it.copy(backendConnected = true, audioSource = "ONLINE", ownerPackage = "com.example.player",
+                playbackState = PlaybackState.STATE_PLAYING)
+        }
+        f.hub.onSourceChanged(MediaCenterConstant.AudioSource.AUDIO_SOURCE_BT, MediaCenterConstant.AppSource.UNKNOWN)
+        assertEquals(listOf("com.example.player"), events)
+        f.hub.onSourceChanged(MediaCenterConstant.AudioSource.AUDIO_SOURCE_RADIO, MediaCenterConstant.AppSource.UNKNOWN)
+        assertEquals(listOf("com.example.player", null), events)
+    }
+
+    @Test
+    fun `requested Bluetooth cannot arm call recovery`() {
+        val events = mutableListOf<String?>()
+        val f = fixture(onInterrupted = { events += it })
+        f.repository.update {
+            it.copy(backendConnected = true, audioSource = "ONLINE", ownerPackage = "com.example.player",
+                playbackState = PlaybackState.STATE_PLAYING)
+        }
+        f.hub.beginSourceTransition(BridgeAudioSource.BT)
+        f.hub.onSourceChanged(MediaCenterConstant.AudioSource.AUDIO_SOURCE_BT, MediaCenterConstant.AppSource.UNKNOWN)
+        assertTrue(events.none { it != null })
+    }
+
+    @Test
+    fun `focus pause before Bluetooth remembers the original player once`() {
+        val events = mutableListOf<String?>()
+        val f = fixture(onInterrupted = { events += it })
+        f.repository.update { it.copy(backendConnected = true, audioSource = "ONLINE") }
+        val context = RuntimeEnvironment.getApplication()
+        val session = MediaSession(context, "interrupted")
+        try {
+            val controller = MediaController(context, session.sessionToken)
+            shadowOf(controller).setPackageName("com.example.player")
+            f.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            f.publishTrack(controller, PlaybackState.STATE_PAUSED)
+            f.hub.onSourceChanged(MediaCenterConstant.AudioSource.AUDIO_SOURCE_BT, MediaCenterConstant.AppSource.UNKNOWN)
+            assertEquals(listOf("com.example.player"), events)
+        } finally {
+            session.release()
+        }
+    }
+
+    @Test
     fun `intermediate source callbacks do not replace a pending target`() {
         val fixture = fixture()
         fixture.repository.update {
@@ -459,6 +505,7 @@ class MediaStateHubTransitionTest {
     )
 
     private fun fixture(
+        onInterrupted: (String?) -> Unit = {},
         onOpenHeadunitSessionVanished: () -> Unit = {},
         onActiveSourceLost: (BridgeAudioSource, Boolean) -> Unit = { _, _ -> },
     ): Fixture {
@@ -472,6 +519,7 @@ class MediaStateHubTransitionTest {
                 CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
             ),
             onActiveSourceLost = onActiveSourceLost,
+            onOnlineInterrupted = onInterrupted,
             onOpenHeadunitSessionVanished = onOpenHeadunitSessionVanished,
         )
         return Fixture(repository, hub)

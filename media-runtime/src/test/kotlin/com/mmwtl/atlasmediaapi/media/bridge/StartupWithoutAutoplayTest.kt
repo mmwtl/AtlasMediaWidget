@@ -1,6 +1,10 @@
 package com.mmwtl.atlasmediaapi.media.bridge
 
 import android.content.Context
+import android.media.AudioManager
+import com.geely.lib.oneosapi.mediacenter.constant.MediaCenterConstant.AppSource
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withTimeout
 import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -162,6 +166,45 @@ class StartupWithoutAutoplayTest {
             assertEquals(expectPause, shadowOf(controller.transportControls).lastPerformedAction == PlaybackState.ACTION_PAUSE)
             assertTrue(calls.isEmpty())
         } finally {
+            session.release()
+        }
+    }
+
+    @Test
+    fun `call ending on idle Bluetooth restores the already playing Online player without Play`() = runBlocking {
+        val audio = context().getSystemService(AudioManager::class.java)
+        val session = MediaSession(context(), "resumed")
+        val job = SupervisorJob()
+        try {
+            val coordinator = MediaBackendCoordinator(context(), scope = CoroutineScope(job + Dispatchers.Unconfined))
+            // Use the fake MediaCenter above without starting the real vendor connection.
+            MediaBackendCoordinator::class.java.getDeclaredField("isBackendStarted")
+                .apply { isAccessible = true }.setBoolean(coordinator, true)
+            val player = MediaController(context(), session.sessionToken)
+            shadowOf(player).setPackageName("com.example.player")
+            shadowOf(player).setPlaybackState(PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING, 0, 1f).build())
+            @Suppress("UNCHECKED_CAST")
+            val active = MediaSessionObserver::class.java.getDeclaredField("activeControllers")
+                .apply { isAccessible = true }.get(coordinator.sessionObserver) as MutableList<MediaController>
+            active += player
+            coordinator.stateRepository.update {
+                it.copy(backendConnected = true, audioSource = "ONLINE", ownerPackage = player.packageName,
+                    playbackState = PlaybackState.STATE_PLAYING)
+            }
+            audio.mode = AudioManager.MODE_IN_CALL
+            coordinator.stateHub.onSourceChanged(AudioSource.AUDIO_SOURCE_BT, AppSource.UNKNOWN)
+            val recovery = MediaBackendCoordinator::class.java.getDeclaredField("callRecoveryJob")
+                .apply { isAccessible = true }.get(coordinator) as Job
+            delay(500)
+            assertTrue(calls.isEmpty())
+            audio.mode = AudioManager.MODE_NORMAL
+            withTimeout(8000) { recovery.join() }
+            assertEquals(listOf("request ONLINE"), calls)
+            assertEquals("ONLINE", coordinator.stateHub.selectedSourceName())
+            assertTrue(shadowOf(player.transportControls).lastPerformedAction != PlaybackState.ACTION_PLAY)
+        } finally {
+            job.cancel()
+            audio.mode = AudioManager.MODE_NORMAL
             session.release()
         }
     }
