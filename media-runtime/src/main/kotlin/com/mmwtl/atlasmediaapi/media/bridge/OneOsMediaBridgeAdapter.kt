@@ -400,7 +400,12 @@ class OneOsMediaBridgeAdapter(
 
                 else -> return
             }
-            dispatch { hub.onSourceAvailability(source, connected = connected, available = true) }
+            dispatch {
+                if (source == MediaCenterConstant.AudioSource.AUDIO_SOURCE_CPAA) {
+                    hub.onProjectionDevice(state)
+                }
+                hub.onSourceAvailability(source, connected = connected, available = true)
+            }
         }
 
         override fun onDeviceError(

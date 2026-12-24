@@ -40,6 +40,7 @@ enum class BridgeAudioSource {
     OTHER,
     YUNTING,
     CPAA,
+    CARPLAY, ANDROID_AUTO,
 }
 
 data class MediaSourceSnapshot(
@@ -126,6 +127,7 @@ fun defaultMediaSources(): List<MediaSourceSnapshot> =
 
                 BridgeAudioSource.BT,
                 BridgeAudioSource.USB,
+                BridgeAudioSource.CARPLAY, BridgeAudioSource.ANDROID_AUTO,
                 BridgeAudioSource.CPAA ->
                     MediaCapabilities.BASIC_PLAYBACK or
                             MediaCapabilities.TRACK_NAVIGATION or

@@ -732,7 +732,10 @@ class AndroidMediaCommandHostTest {
             displayedMediaPackage = "com.geely.headunitrevived",
         )
 
-        assertTrue(host.setSource(BridgeAudioSource.CPAA, appSource = null, autoplay = false))
+        hub.onCarPlayConnection(true)
+        assertFalse(host.setSource(BridgeAudioSource.CPAA, appSource = null, autoplay = false))
+        assertFalse(host.setSource(BridgeAudioSource.CARPLAY, appSource = null, autoplay = false))
+        assertTrue(host.setSource(BridgeAudioSource.ANDROID_AUTO, appSource = null, autoplay = false))
         assertEquals(BridgeAudioSource.CPAA.name, repository.snapshot().audioSource)
         assertEquals("com.geely.headunitrevived", repository.snapshot().ownerPackage)
         assertEquals("AA Song", repository.snapshot().title)

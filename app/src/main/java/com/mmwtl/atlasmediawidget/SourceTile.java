@@ -20,13 +20,13 @@ final class SourceTile {
     /** Head-unit sources a tile can stand for, in the order the editor offers them. */
     static final List<MediaSource.Id> NATIVE_SOURCES = List.of(
             MediaSource.Id.RADIO, MediaSource.Id.BT, MediaSource.Id.USB,
-            MediaSource.Id.ONLINE, MediaSource.Id.CPAA);
+            MediaSource.Id.ONLINE, MediaSource.Id.CARPLAY, MediaSource.Id.ANDROID_AUTO);
 
-    /** The chooser of earlier versions; also the set an empty or unreadable setting falls back to. */
+    /** Default chooser for new installations and unreadable settings. */
     static final List<SourceTile> DEFAULT = List.of(
             source(MediaSource.Id.RADIO), source(MediaSource.Id.BT),
             source(MediaSource.Id.USB), source(MediaSource.Id.ONLINE),
-            source(MediaSource.Id.CPAA));
+            source(MediaSource.Id.CARPLAY), source(MediaSource.Id.ANDROID_AUTO));
 
     final MediaSource.Id source;
     /** Player app of a player tile; empty for a head-unit source. */
@@ -74,9 +74,17 @@ final class SourceTile {
     static List<SourceTile> decode(String value) {
         if (value == null || value.isBlank()) return DEFAULT;
         List<SourceTile> tiles = new ArrayList<>();
+        int legacy = -1;
         for (String part : value.split(",")) {
+            if ("CPAA".equals(part.trim())) {
+                legacy = tiles.size();
+                part = "CARPLAY";
+            }
             SourceTile tile = fromWire(part);
             if (tile != null && !tiles.contains(tile) && tiles.size() < MAX_TILES) tiles.add(tile);
+        }
+        if (legacy >= 0 && tiles.size() < MAX_TILES && !tiles.contains(source(MediaSource.Id.ANDROID_AUTO))) {
+            tiles.add(Math.min(legacy + 1, tiles.size()), source(MediaSource.Id.ANDROID_AUTO));
         }
         return tiles.isEmpty() ? DEFAULT : Collections.unmodifiableList(tiles);
     }
@@ -95,7 +103,7 @@ final class SourceTile {
      * the generic ONLINE tile. -1 when the set has no tile for it.
      */
     static int selectedIndex(List<SourceTile> tiles, MediaSource.Id active, String ownerPackage) {
-        MediaSource.Id display = active == null ? MediaSource.Id.UNKNOWN : active.displayId();
+        MediaSource.Id display = active == null ? MediaSource.Id.UNKNOWN : active.displayId().projection(ownerPackage);
         if (display == MediaSource.Id.ONLINE && ownerPackage != null && !ownerPackage.isEmpty()) {
             for (int index = 0; index < tiles.size(); index++) {
                 if (ownerPackage.equals(tiles.get(index).playerPackage)) return index;

@@ -73,6 +73,7 @@ class MediaBackendCoordinator(
             artworkRepository = artworkRepository,
             onArtworkUpdated = stateHub::onCarPlayNativeArtwork,
             onNowPlayingUpdated = stateHub::onCarPlayNowPlaying,
+            onSessionChanged = stateHub::onCarPlayConnection,
         )
     }
 
@@ -139,7 +140,7 @@ class MediaBackendCoordinator(
                 "projecting" -> {
                     openHeadunitDisconnectFallbackJob?.cancel()
                     openHeadunitDisconnectFallbackJob = null
-                    if (activeLostSource == BridgeAudioSource.CPAA) {
+                    if (activeLostSource == BridgeAudioSource.ANDROID_AUTO) {
                         activeSourceLossJob?.cancel()
                         activeSourceLossJob = null
                         activeLostSource = null
@@ -154,8 +155,8 @@ class MediaBackendCoordinator(
                     openHeadunitDisconnectFallbackJob?.cancel()
                     openHeadunitDisconnectFallbackJob = null
                     val settingsRestart = reason == "settings_restart"
-                    if (settingsRestart && activeLostSource == BridgeAudioSource.CPAA) {
-                        Timber.i("Cancelling CPAA source-loss switch: Open Headunit settings restart")
+                    if (settingsRestart && activeLostSource == BridgeAudioSource.ANDROID_AUTO) {
+                        Timber.i("Cancelling Android Auto source-loss switch: Open Headunit settings restart")
                         activeSourceLossJob?.cancel()
                         activeSourceLossJob = null
                         activeLostSource = null
@@ -326,6 +327,7 @@ class MediaBackendCoordinator(
 
     private fun resyncMediaState() {
         runCatching {
+            carPlayBridge.refreshSession()
             oneOsAdapter.resync()
             sessionObserver.refreshActiveController()
         }.onFailure { Timber.w(it, "Media state resync failed") }
@@ -640,7 +642,10 @@ class MediaBackendCoordinator(
         }
 
         val autoplay = preferences.autoSwitchToDefaultAutoplayOnSourceLost && wasPlaying
-        val settleDelayMs = if (lostSource == BridgeAudioSource.CPAA) CPAA_SOURCE_LOSS_SETTLE_DELAY_MS else 0L
+        val settleDelayMs = when (lostSource) {
+            BridgeAudioSource.CPAA, BridgeAudioSource.ANDROID_AUTO -> CPAA_SOURCE_LOSS_SETTLE_DELAY_MS
+            else -> 0L
+        }
         val admittedAtStart = commandGate.currentGeneration()
         Timber.i(
             "Active source %s lost (wasPlaying=%b), auto-switching to default source %s (autoplay=%b, settleMs=%d)",

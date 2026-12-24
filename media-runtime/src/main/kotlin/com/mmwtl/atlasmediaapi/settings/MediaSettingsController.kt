@@ -45,7 +45,7 @@ class MediaSettingsController(
         const val MAX_UNCOMPRESSED_BYTES = 65L * 1024L * 1024L // 65 MB
         const val MAX_ZIP_ENTRIES = 305
 
-        val ALLOWED_AUDIO_SOURCES = setOf("", "RADIO", "BT", "USB", "ONLINE", "CPAA")
+        val ALLOWED_AUDIO_SOURCES = setOf("", "RADIO", "BT", "USB", "ONLINE", "CPAA", "CARPLAY", "ANDROID_AUTO")
         val STARTUP_INTERNET_TIMEOUT_RANGE = AtlasPreferences.MIN_STARTUP_INTERNET_TIMEOUT_SEC..
             AtlasPreferences.MAX_STARTUP_INTERNET_TIMEOUT_SEC
     }

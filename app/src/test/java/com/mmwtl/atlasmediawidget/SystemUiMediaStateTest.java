@@ -194,7 +194,7 @@ public final class SystemUiMediaStateTest {
         SystemUiMediaState carPlayState = SystemUiMediaState.fromSnapshot(
                 carPlay, true, null, 5_000L);
         assertTrue(carPlayState.active);
-        assertEquals("CarPlay / Android Auto", carPlayState.source);
+        assertEquals("CarPlay", carPlayState.source);
         assertEquals("", carPlayState.packageName);
 
         MediaSnapshot openHeadunit = snapshot(MediaSource.Id.CPAA, false,
@@ -204,7 +204,7 @@ public final class SystemUiMediaStateTest {
         SystemUiMediaState ohuState = SystemUiMediaState.fromSnapshot(
                 openHeadunit, true, pkg -> "Open Headunit", 5_100L);
         assertTrue(ohuState.active);
-        assertEquals("Open Headunit", ohuState.source);
+        assertEquals("Android Auto", ohuState.source);
         assertEquals("com.geely.headunitrevived", ohuState.packageName);
     }
 

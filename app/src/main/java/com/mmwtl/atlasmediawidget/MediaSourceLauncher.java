@@ -70,8 +70,19 @@ final class MediaSourceLauncher {
         }
         if (source == MediaSource.Id.CPAA) {
             if (isOpenHeadunitPackage(snapshot.ownerPackage)) {
+                Intent raise = new Intent("com.andrerinas.openheadunit.ACTION_RAISE_PROJECTION")
+                        .setPackage(snapshot.ownerPackage).addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+                if (!context.getPackageManager().queryBroadcastReceivers(raise, 0).isEmpty()) {
+                    try {
+                        context.sendBroadcast(raise);
+                        return true;
+                    } catch (SecurityException error) {
+                        AppLog.warn("Cannot raise Android Auto", error);
+                    }
+                }
                 return launchPackage(snapshot.ownerPackage);
             }
+            if (source.projection(snapshot.ownerPackage) != MediaSource.Id.CARPLAY) return false;
             // CarPlayService opens the requested screen through the active iPhone session.
             Intent request = new Intent("com.autolink.requestUI")
                     .setPackage(CARPLAY_SERVICE_PACKAGE)

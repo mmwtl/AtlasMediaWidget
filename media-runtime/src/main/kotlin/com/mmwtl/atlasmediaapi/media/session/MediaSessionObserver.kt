@@ -3,6 +3,8 @@ package com.mmwtl.atlasmediaapi.media.session
 import android.content.Context
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import com.mmwtl.atlasmediaapi.media.bridge.isOpenHeadunitPackage
+import com.mmwtl.atlasmediaapi.media.bridge.hasPlayerContent
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
@@ -88,6 +90,7 @@ class MediaSessionObserver(
             cbHandler = null
 
             hub.onSessionObservationLost()
+            hub.onAndroidAutoSession(false)
             hub.onCpaaMediaController(null)
         }
     }
@@ -230,6 +233,7 @@ class MediaSessionObserver(
                         clearControllersLocked()
                         unregisterSessionListenerLocked()
                         hub.onSessionObservationLost()
+                        hub.onAndroidAutoSession(false)
                         hub.onCpaaMediaController(null)
                     }
                 }
@@ -287,6 +291,9 @@ class MediaSessionObserver(
         synchronized(this) {
             if (!isGenerationActiveLocked(expectedGeneration)) return
             val controllers = getActiveControllers()
+            hub.onAndroidAutoSession(controllers.any {
+                isOpenHeadunitPackage(it.packageName) && metadataOf(it).hasPlayerContent(it.packageName, playbackStateOf(it))
+            })
             publishActive(controllers, expectedGeneration)
 
             val carPlay = controllers.firstOrNull { it.packageName in CARPLAY_MEDIA_SESSION_PACKAGES }

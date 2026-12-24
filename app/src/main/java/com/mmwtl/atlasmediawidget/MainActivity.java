@@ -2762,7 +2762,8 @@ public final class MainActivity extends ScaledActivity {
         LinearLayout row2 = createSourceTileRow(new String[][]{
                 {"USB", "USB"},
                 {"Online", "ONLINE"},
-                {"CarPlay", "CPAA"}
+                {"CarPlay", "CARPLAY"},
+                {"Android Auto", "ANDROID_AUTO"}
         });
         LinearLayout.LayoutParams r2Params = fullWrap();
         r2Params.topMargin = Ui.dp(this, 6);
@@ -3629,6 +3630,9 @@ public final class MainActivity extends ScaledActivity {
     private void updateMediaSettingsUi(MediaSettingsSnapshot snapshot) {
         setMediaSettingsEnabled(true);
         setRadioCatalogTransferEnabled(true);
+        defaultSourceTitle.setText("CPAA".equals(snapshot.defaultAudioSource)
+                ? "Сохранён общий источник. Выберите CarPlay или Android Auto"
+                : "Источник звука по умолчанию");
         for (Map.Entry<String, Button> entry : sourceTileButtons.entrySet()) {
             boolean isSelected = entry.getKey().equals(snapshot.defaultAudioSource);
             Button btn = entry.getValue();

@@ -1181,7 +1181,7 @@ final class MediaCardView extends FrameLayout {
     }
 
     private void renderSources(MediaSnapshot value) {
-        activeSource = selectedSource(value).displayId();
+        activeSource = selectedSource(value).displayId().projection(value.ownerPackage);
         shownTiles.clear();
         shownTiles.addAll(sourceTiles);
         int selected = SourceTile.selectedIndex(shownTiles, activeSource, value.ownerPackage);

@@ -50,6 +50,13 @@ public class MediaSourceLauncherTest {
     }
 
     @Test
+    public void ambiguousProjectionDoesNotOpenCarPlay() {
+        Application app = RuntimeEnvironment.getApplication();
+        assertFalse(new MediaSourceLauncher(app).open(snapshot(MediaSource.Id.CPAA, ""), ""));
+        assertNull(shadowOf(app).getNextStartedActivity());
+    }
+
+    @Test
     public void carPlayRequestsNowPlayingFromService() {
         Application app = RuntimeEnvironment.getApplication();
         String ownerPackage = "com.autolink.carplay.app";
@@ -77,6 +84,21 @@ public class MediaSourceLauncherTest {
         assertEquals(ownerPackage, started.getComponent().getPackageName());
         assertTrue(shadowOf(app).getBroadcastIntents().stream()
                 .noneMatch(intent -> "com.autolink.requestUI".equals(intent.getAction())));
+    }
+
+    @Test
+    public void raisesRunningAndroidAutoWithoutLaunchingSettings() {
+        Application app = RuntimeEnvironment.getApplication();
+        String pkg = "com.geely.headunitrevived";
+        String action = "com.andrerinas.openheadunit.ACTION_RAISE_PROJECTION";
+        ComponentName receiver = new ComponentName(pkg, pkg + ".AutomationReceiver");
+        var pm = shadowOf(app.getPackageManager());
+        pm.addReceiverIfNotPresent(receiver);
+        pm.addIntentFilterForReceiver(receiver, new IntentFilter(action));
+        assertTrue(new MediaSourceLauncher(app).open(snapshot(MediaSource.Id.CPAA, pkg), ""));
+        assertTrue(shadowOf(app).getBroadcastIntents().stream()
+                .anyMatch(intent -> action.equals(intent.getAction()) && pkg.equals(intent.getPackage())));
+        assertNull(shadowOf(app).getNextStartedActivity());
     }
 
     private static void installLauncherActivity(Application app, String packageName) {

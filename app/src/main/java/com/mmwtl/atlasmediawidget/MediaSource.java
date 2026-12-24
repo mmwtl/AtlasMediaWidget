@@ -6,7 +6,7 @@ import java.util.List;
 
 final class MediaSource {
     enum Id {
-        UNKNOWN, USB, BT, RADIO, ONLINE, OTHER, YUNTING, CPAA;
+        UNKNOWN, USB, BT, RADIO, ONLINE, OTHER, YUNTING, CPAA, CARPLAY, ANDROID_AUTO;
 
         static Id fromWire(String value) {
             if (value == null) return UNKNOWN;
@@ -25,9 +25,18 @@ final class MediaSource {
                 case ONLINE -> "Онлайн";
                 case OTHER -> "Другое";
                 case YUNTING -> "Yunting";
-                case CPAA -> "CarPlay / Android Auto";
+                case CPAA -> "Проекция";
+                case CARPLAY -> "CarPlay";
+                case ANDROID_AUTO -> "Android Auto";
                 default -> "Неизвестно";
             };
+        }
+
+        Id projection(String owner) {
+            if (this != CPAA) return this;
+            if (MediaSourceLauncher.isOpenHeadunitPackage(owner)) return ANDROID_AUTO;
+            return "com.autolink.carplay".equals(owner) || "com.autolink.carplay.app".equals(owner)
+                    ? CARPLAY : CPAA;
         }
 
         Id displayId() {

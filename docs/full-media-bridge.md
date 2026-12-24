@@ -159,6 +159,16 @@ Settings backups include the source selection. Atlas lists are stored on the dev
 | `artworkRevision` | `long` | Монотонный счетчик ревизии обложки |
 | `customActions` | `ArrayList<Bundle>` | Кнопки `PlaybackState.CustomAction` активной Android-сессии (до 8): `customActionId`, `customActionName`, `customActionIcon` (ресурс в пакете плеера), `customActionPackage`. Пусто для штатных источников и при смене владельца |
 
+Для выбора проекции `SET_SOURCE` принимает `CARPLAY` (штатный CPAA) и `ANDROID_AUTO`
+(ONLINE с медиасессией Open Headunit). Старое значение `CPAA` выбирает проекцию только
+при единственном доступном варианте. В снимке v1 сохраняется `audioSource=CPAA`.
+Владелец `com.autolink.carplay` обозначает CarPlay, пакет OHU обозначает Android Auto.
+Без подтверждения владельца карточка показывает «Проекция». Подключение само по себе
+не меняет источник и не подтверждает воспроизведение. В `media/state` поле `source`
+содержит CarPlay, Android Auto или CPAA, поле `packageName` для OHU сохраняет пакет.
+На G636 статус сессии CarPlay читается как в AtlasLauncher (транзакция 17, активна при 2).
+Это свойство конкретной прошивки.
+
 ---
 
 ## 6. Маска возможностей и команды / Capabilities & Commands

@@ -59,7 +59,8 @@ class DiagnosticActivity : Activity() {
         SourceOption("Bluetooth", "BT"),
         SourceOption("USB", "USB"),
         SourceOption("Online", "ONLINE"),
-        SourceOption("CarPlay", "CPAA"),
+        SourceOption("CarPlay", "CARPLAY"),
+        SourceOption("Android Auto", "ANDROID_AUTO"),
     )
 
     private val activityJob = SupervisorJob()
@@ -181,7 +182,7 @@ class DiagnosticActivity : Activity() {
         demoCard.addView(DiagnosticUi.heading(this, "Режим демо для эмулятора", 20f), DiagnosticUi.fullWrap())
         val demoHint = DiagnosticUi.text(
             this,
-            "Не подключается к OneOS. Через штатный IPC выдаёт данные и обложки для RADIO, BT, USB, ONLINE, YUNTING и CPAA.",
+            "Не подключается к OneOS. Через штатный IPC выдаёт данные и обложки для RADIO, BT, USB, ONLINE, YUNTING, CarPlay и Android Auto.",
             14f,
             DiagnosticUi.SECONDARY,
         ).apply { setLineSpacing(0f, 1.12f) }

@@ -243,13 +243,13 @@ class MediaStateHubTransitionTest {
 
             fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
             fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
-            assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+            assertEquals(listOf(BridgeAudioSource.ANDROID_AUTO to true), losses)
 
             fixture.hub.onOpenHeadunitProjecting()
             fixture.publishTrack(controller, PlaybackState.STATE_PAUSED)
             fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
             fixture.hub.onMediaController(null)
-            assertEquals(listOf(BridgeAudioSource.CPAA to true, BridgeAudioSource.CPAA to false), losses)
+            assertEquals(listOf(BridgeAudioSource.ANDROID_AUTO to true, BridgeAudioSource.ANDROID_AUTO to false), losses)
         }
     }
 
@@ -279,7 +279,7 @@ class MediaStateHubTransitionTest {
             fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
             fixture.hub.onPlayerContentGone()
             fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
-            assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+            assertEquals(listOf(BridgeAudioSource.ANDROID_AUTO to true), losses)
         }
     }
 
@@ -306,7 +306,7 @@ class MediaStateHubTransitionTest {
             ShadowSystemClock.advanceBy(Duration.ofMillis(1_000))
             fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
 
-            assertEquals(listOf(BridgeAudioSource.CPAA to true, BridgeAudioSource.CPAA to false), losses)
+            assertEquals(listOf(BridgeAudioSource.ANDROID_AUTO to true, BridgeAudioSource.ANDROID_AUTO to false), losses)
         }
     }
 
@@ -324,7 +324,7 @@ class MediaStateHubTransitionTest {
     }
 
     @Test
-    fun `explicit CPAA transition re-enables Open Headunit session after prior disconnect`() {
+    fun `explicit Android Auto transition re-enables Open Headunit session after prior disconnect`() {
         val fixture = fixture()
         withOpenHeadunit(fixture) { controller ->
             fixture.hub.onOpenHeadunitProjecting()
@@ -334,7 +334,7 @@ class MediaStateHubTransitionTest {
 
             fixture.hub.beginSourceTransition(
                 target = BridgeAudioSource.ONLINE,
-                displayTarget = BridgeAudioSource.CPAA,
+                displayTarget = BridgeAudioSource.ANDROID_AUTO,
             )
             fixture.hub.onSourceChanged(
                 MediaCenterConstant.AudioSource.AUDIO_SOURCE_ONLINE,
@@ -361,14 +361,14 @@ class MediaStateHubTransitionTest {
                 // Dormant paused background player takes over before OHU disconnect broadcast arrives.
                 fixture.publishTrack(otherController, PlaybackState.STATE_PAUSED)
                 fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
-                assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+                assertEquals(listOf(BridgeAudioSource.ANDROID_AUTO to true), losses)
 
                 // Actively playing another player transfers ownership away from OHU.
                 fixture.hub.onOpenHeadunitProjecting()
                 fixture.publishTrack(ohuController, PlaybackState.STATE_PLAYING)
                 fixture.publishTrack(otherController, PlaybackState.STATE_PLAYING)
                 fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
-                assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+                assertEquals(listOf(BridgeAudioSource.ANDROID_AUTO to true), losses)
             }
         } finally {
             otherSession.release()
@@ -387,7 +387,7 @@ class MediaStateHubTransitionTest {
                 MediaCenterConstant.AppSource.UNKNOWN,
             )
             fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
-            assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+            assertEquals(listOf(BridgeAudioSource.ANDROID_AUTO to true), losses)
         }
     }
 
@@ -408,7 +408,7 @@ class MediaStateHubTransitionTest {
                 assertTrue(losses.isEmpty())
 
                 fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
-                assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+                assertEquals(listOf(BridgeAudioSource.ANDROID_AUTO to true), losses)
             }
         } finally {
             otherSession.release()
@@ -428,7 +428,7 @@ class MediaStateHubTransitionTest {
             )
             ShadowSystemClock.advanceBy(Duration.ofMillis(200))
             fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
-            assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+            assertEquals(listOf(BridgeAudioSource.ANDROID_AUTO to true), losses)
 
             fixture.hub.onSourceChanged(
                 MediaCenterConstant.AudioSource.AUDIO_SOURCE_ONLINE,
@@ -442,7 +442,7 @@ class MediaStateHubTransitionTest {
             )
             ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
             fixture.hub.onOpenHeadunitDisconnected(settingsRestart = false)
-            assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+            assertEquals(listOf(BridgeAudioSource.ANDROID_AUTO to true), losses)
         }
     }
 
@@ -462,13 +462,57 @@ class MediaStateHubTransitionTest {
             assertTrue(losses.isEmpty())
 
             fixture.hub.onOpenHeadunitDisconnectFallback()
-            assertEquals(listOf(BridgeAudioSource.CPAA to true), losses)
+            assertEquals(listOf(BridgeAudioSource.ANDROID_AUTO to true), losses)
 
             // Even if the next `projecting` broadcast is missed, a session arriving after the guard window is accepted.
             ShadowSystemClock.advanceBy(Duration.ofSeconds(4))
             fixture.publishTrack(controller, PlaybackState.STATE_PLAYING)
             assertEquals(BridgeAudioSource.CPAA.name, fixture.repository.snapshot().audioSource)
             assertEquals("A track", fixture.repository.snapshot().title)
+        }
+    }
+
+    @Test
+    fun `two connected projections do not replace radio and native callbacks cannot overwrite Android Auto`() {
+        val f = fixture()
+        withOpenHeadunit(f) { controller ->
+            val app = MediaCenterConstant.AppSource.UNKNOWN
+            val cpaa = MediaCenterConstant.AudioSource.AUDIO_SOURCE_CPAA
+            f.hub.onSourceChanged(MediaCenterConstant.AudioSource.AUDIO_SOURCE_RADIO, app)
+            f.hub.onCarPlayConnection(true)
+            f.hub.onOpenHeadunitProjecting()
+            f.hub.onAndroidAutoSession(true)
+            f.publishTrack(controller, PlaybackState.STATE_PAUSED)
+            val radio = f.repository.snapshot()
+            assertEquals("RADIO", radio.audioSource)
+            assertTrue(radio.sources.single { it.id == "CARPLAY" }.available)
+            assertTrue(radio.sources.single { it.id == "ANDROID_AUTO" }.available)
+            f.hub.onSourceChanged(cpaa, app)
+            f.publishTrack(controller, PlaybackState.STATE_PLAYING)
+            assertEquals("com.autolink.carplay", f.repository.snapshot().ownerPackage)
+            f.hub.onSourceChanged(MediaCenterConstant.AudioSource.AUDIO_SOURCE_ONLINE, app)
+            f.publishTrack(controller, PlaybackState.STATE_PAUSED)
+            val aa = f.repository.snapshot()
+            assertEquals("com.geely.headunitrevived", aa.ownerPackage)
+            f.hub.onOneOsProgress(cpaa, 500L, 800L)
+            f.hub.onOneOsPlayState(cpaa, MediaCenterConstant.PlayState.MUSIC_STATE_PLAY)
+            f.hub.onCarPlayNowPlaying(com.autolink.carplay.common.data.iap.NowPlayingInfo().apply {
+                mediaItemTitle = "Other track"
+            })
+            assertEquals(aa, f.repository.snapshot())
+        }
+    }
+
+    @Test
+    fun `unknown OEM projection does not become CarPlay or a waiting OHU session`() {
+        val f = fixture()
+        withOpenHeadunit(f) { controller ->
+            f.hub.onSourceChanged(MediaCenterConstant.AudioSource.AUDIO_SOURCE_CPAA, MediaCenterConstant.AppSource.UNKNOWN)
+            f.publishTrack(controller, PlaybackState.STATE_PAUSED)
+            assertEquals("", f.repository.snapshot().ownerPackage)
+            f.hub.onProjectionDevice(MediaCenterConstant.DeviceState.DEVICE_CPAA_CONNECTED_AA)
+            f.hub.onCarPlayConnection(true)
+            assertEquals("", f.repository.snapshot().ownerPackage)
         }
     }
 

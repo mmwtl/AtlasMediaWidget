@@ -78,14 +78,18 @@ class AndroidMediaCommandHost(
                 sessionObserver.getActiveControllers().isNotEmpty() ||
                 defaultMediaPackage().isNotBlank()
 
-    override fun blocksMediaCommands(): Boolean = false
+    override fun blocksMediaCommands(): Boolean =
+        isOpenHeadunitPackage(displayedMediaPackage()) ||
+            mediaCenter()?.currentAudioSource == MediaCenterConstant.AudioSource.AUDIO_SOURCE_CPAA
 
     override fun ownedSession(): MediaSessionCommandTarget? {
+        val owner = displayedMediaPackage()
+        if (isOpenHeadunitPackage(owner)) {
+            return sessionObserver.getActiveControllers().firstOrNull { it.packageName == owner }?.let(::sessionTarget)
+        }
+        if (owner != CARPLAY_MEDIA_SESSION_PACKAGE) return null
         if (mediaCenter()?.currentAudioSource == MediaCenterConstant.AudioSource.AUDIO_SOURCE_CPAA) {
-            val session = sessionObserver.getActiveControllers()
-                .firstOrNull { it.packageName in CARPLAY_MEDIA_SESSION_PACKAGES }
-                ?.let(::sessionTarget)
-            return session ?: carPlayBridge?.let(::CarPlayMediaSessionTarget)
+            return carPlayBridge?.let(::CarPlayMediaSessionTarget)
         }
         return null
     }
@@ -137,15 +141,8 @@ class AndroidMediaCommandHost(
     }
 
     override fun preferredSession(): MediaSessionCommandTarget? {
-        if (isOpenHeadunitPackage(displayedMediaPackage())) {
-            selectPlayerSession()?.let { return sessionTarget(it) }
-        }
-        if (mediaCenter()?.currentAudioSource == MediaCenterConstant.AudioSource.AUDIO_SOURCE_CPAA) {
-            val session = sessionObserver.getActiveControllers()
-                .firstOrNull { it.packageName in CARPLAY_MEDIA_SESSION_PACKAGES }
-                ?.let(::sessionTarget)
-            return session ?: carPlayBridge?.let(::CarPlayMediaSessionTarget)
-        }
+        if (isOpenHeadunitPackage(displayedMediaPackage())) return ownedSession()
+        if (mediaCenter()?.currentAudioSource == MediaCenterConstant.AudioSource.AUDIO_SOURCE_CPAA) return ownedSession()
         return selectPlayerSession()?.let(::sessionTarget)
     }
 
@@ -154,7 +151,7 @@ class AndroidMediaCommandHost(
      * stopped; an idle player without metadata can still start.
      */
     private fun selectPlayerSession(): MediaController? {
-        val sessions = sessionObserver.getActiveControllers()
+        val sessions = commandControllers()
         val facts = sessions.associateWith {
             it.playerSessionFacts(sessionObserver.metadataOf(it), sessionObserver.playbackStateOf(it))
         }
@@ -189,7 +186,13 @@ class AndroidMediaCommandHost(
         AndroidMediaSessionTarget(controller) { sessionObserver.playbackStateOf(controller) }
 
     override fun sessions(): List<MediaSessionCommandTarget> =
-        sessionObserver.getActiveControllers().map(::sessionTarget)
+        commandControllers().map(::sessionTarget)
+
+    private fun commandControllers(): List<MediaController> {
+        val controllers = sessionObserver.getActiveControllers()
+        if (!nativeSourceSelected()) return controllers
+        return controllers.filterNot { isOpenHeadunitPackage(it.packageName) || it.packageName in CARPLAY_MEDIA_SESSION_PACKAGES }
+    }
 
     override fun currentVisiblePackage(): String = displayedMediaPackage()
 
@@ -249,6 +252,7 @@ class AndroidMediaCommandHost(
         )
 
     suspend fun autoplayCurrentSource(): Boolean {
+        if (blocksMediaCommands()) return ownedSession()?.play() == true
         val request = MediaCommandRequest(
             requestId = "startup-autoplay",
             command = MediaCommand.PLAY,
@@ -594,18 +598,32 @@ class AndroidMediaCommandHost(
         launchConfiguredOnlinePackage: Boolean,
     ): Boolean {
         onUserAction?.invoke()
-        val openHeadunitForCpaa = if (source == BridgeAudioSource.CPAA) openHeadunitController() else null
+        if (source == BridgeAudioSource.CARPLAY || source == BridgeAudioSource.CPAA) carPlayBridge?.refreshSession()
+        val androidAuto = when (source) {
+            BridgeAudioSource.ANDROID_AUTO -> openHeadunitController() ?: return false
+            BridgeAudioSource.CARPLAY -> {
+                if (stateHub?.isCarPlayConfirmed() != true) return false
+                null
+            }
+            // Legacy defaults can be honoured only when exactly one projection is available.
+            BridgeAudioSource.CPAA -> {
+                val controller = openHeadunitController()
+                if ((controller != null) == (stateHub?.isCarPlayConfirmed() == true)) return false
+                controller
+            }
+            else -> null
+        }
         if (source == BridgeAudioSource.ONLINE) {
             pauseOpenHeadunitSessions()
         }
         val center = mediaCenter()
         if (center == null) {
-            if (openHeadunitForCpaa != null) {
-                setCurrentMediaPackage(openHeadunitForCpaa.packageName)
-                publish(openHeadunitForCpaa)
-                pauseOtherPlayers(openHeadunitForCpaa.packageName)
+            if (androidAuto != null) {
+                setCurrentMediaPackage(androidAuto.packageName)
+                publish(androidAuto)
+                pauseOtherPlayers(androidAuto.packageName)
                 return if (autoplay) {
-                    playAndConfirm(openHeadunitForCpaa.packageName, openHeadunitForCpaa)
+                    playAndConfirm(androidAuto.packageName, androidAuto)
                 } else {
                     true
                 }
@@ -655,7 +673,11 @@ class AndroidMediaCommandHost(
                 true
             }
         }
-        val effectiveBridgeTarget = if (openHeadunitForCpaa != null) BridgeAudioSource.ONLINE else source
+        val effectiveBridgeTarget = when {
+            androidAuto != null -> BridgeAudioSource.ONLINE
+            source == BridgeAudioSource.CARPLAY -> BridgeAudioSource.CPAA
+            else -> source
+        }
         val oneOsSource = effectiveBridgeTarget.toOneOsSource()
         val oneOsApp = appSource?.let { runCatching { MediaCenterConstant.AppSource.valueOf(it) }.getOrNull() }
             ?: MediaCenterConstant.AppSource.UNKNOWN
@@ -669,7 +691,7 @@ class AndroidMediaCommandHost(
         )
         val transitionGeneration = stateHub?.beginSourceTransition(
             target = effectiveBridgeTarget,
-            displayTarget = source,
+            displayTarget = if (androidAuto != null) BridgeAudioSource.ANDROID_AUTO else source,
         )
 
         return runCatching {
@@ -706,12 +728,12 @@ class AndroidMediaCommandHost(
             // MediaStateHub while this transition generation is active.
             stateHub?.onSourceChanged(oneOsSource, oneOsApp)
 
-            if (openHeadunitForCpaa != null) {
-                setCurrentMediaPackage(openHeadunitForCpaa.packageName)
-                publish(openHeadunitForCpaa)
-                pauseOtherPlayers(openHeadunitForCpaa.packageName)
+            if (androidAuto != null) {
+                setCurrentMediaPackage(androidAuto.packageName)
+                publish(androidAuto)
+                pauseOtherPlayers(androidAuto.packageName)
                 return@runCatching if (autoplay) {
-                    playAndConfirm(openHeadunitForCpaa.packageName, openHeadunitForCpaa)
+                    playAndConfirm(androidAuto.packageName, androidAuto)
                 } else {
                     true
                 }
@@ -840,7 +862,7 @@ class AndroidMediaCommandHost(
             )
 
             MediaCenterConstant.AudioSource.AUDIO_SOURCE_CPAA -> {
-                launchCarPlayActivity()
+                if (stateHub?.isCarPlayConfirmed() != true) return false
                 sourceSwitch.playAndConfirm(
                     target = targetSource,
                     sendPlay = { carPlayBridge?.play() == true },
@@ -1047,26 +1069,8 @@ class AndroidMediaCommandHost(
             .getOrDefault(false)
     }
 
-    private fun launchCarPlayActivity() {
-        runCatching {
-            val intent = Intent().apply {
-                setClassName("com.autolink.carplay.app", "com.autolink.carplay.app.ui.display.view.CarPlayDisplayActivity")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-            }
-            context.startActivity(intent)
-            Timber.tag("AndroidMediaCommandHost").i("CarPlayDisplayActivity launched")
-        }.onFailure { e ->
-            Timber.tag("AndroidMediaCommandHost").w(e, "Could not launch CarPlayDisplayActivity directly, trying package launch intent")
-            runCatching {
-                context.packageManager.getLaunchIntentForPackage("com.autolink.carplay.app")?.let {
-                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(it)
-                }
-            }.onFailure(Timber::e)
-        }
-    }
-
     private fun executeCarPlay(request: MediaCommandRequest): Boolean {
+        if (stateHub?.isCarPlayConfirmed() != true) return false
         val bridge = carPlayBridge ?: return false
         return when (request.command) {
             MediaCommand.PLAY -> bridge.play()
@@ -1156,7 +1160,8 @@ fun BridgeAudioSource.toOneOsSource(): MediaCenterConstant.AudioSource = when (t
     BridgeAudioSource.ONLINE -> MediaCenterConstant.AudioSource.AUDIO_SOURCE_ONLINE
     BridgeAudioSource.OTHER -> MediaCenterConstant.AudioSource.AUDIO_SOURCE_OTHER
     BridgeAudioSource.YUNTING -> MediaCenterConstant.AudioSource.AUDIO_SOURCE_YUNTING
-    BridgeAudioSource.CPAA -> MediaCenterConstant.AudioSource.AUDIO_SOURCE_CPAA
+    BridgeAudioSource.ANDROID_AUTO -> MediaCenterConstant.AudioSource.AUDIO_SOURCE_ONLINE
+    BridgeAudioSource.CARPLAY, BridgeAudioSource.CPAA -> MediaCenterConstant.AudioSource.AUDIO_SOURCE_CPAA
     BridgeAudioSource.UNKNOWN -> MediaCenterConstant.AudioSource.AUDIO_SOURCE_UNKNOWN
 }
 

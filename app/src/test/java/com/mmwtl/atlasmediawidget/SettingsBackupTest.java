@@ -541,6 +541,8 @@ public final class SettingsBackupTest {
                 new org.json.JSONArray().put("BT").put("NEW_SOURCE"));
         assertEquals(java.util.List.of(SourceTile.source(MediaSource.Id.BT)),
                 SettingsBackup.decode(root.toString()).sourceTiles);
+        root.getJSONObject("settings").put("sourceTiles", new org.json.JSONArray().put("CPAA").put("USB"));
+        assertEquals("CARPLAY,ANDROID_AUTO,USB", SourceTile.encode(SettingsBackup.decode(root.toString()).sourceTiles));
         root.getJSONObject("settings").put("sourceTiles", new org.json.JSONArray().put(7));
         assertThrows(IOException.class, () -> SettingsBackup.decode(root.toString()));
         root.getJSONObject("settings").put("sourceTiles", "BT");

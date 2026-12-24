@@ -96,7 +96,7 @@ the background until you pick your own. The overlay uses the night colours.
 
 ## Features
 
-- Bluetooth, radio, USB, Online and CarPlay/Android Auto sources;
+- Bluetooth, radio, USB, Online, CarPlay and Android Auto via Open Headunit sources;
 - artwork, metadata, progress and capability-aware transport controls;
 - Android players' own buttons (like, repeat and so on) with a count limit, per-app order and hiding —
   [guide](docs/player-buttons.en.md);

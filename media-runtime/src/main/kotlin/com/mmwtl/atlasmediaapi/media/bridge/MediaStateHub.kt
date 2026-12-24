@@ -59,6 +59,47 @@ class MediaStateHub(
 
     private var nextSourceTransitionGeneration = 0L
     private var pendingSourceTransition: PendingSourceTransition? = null
+    @Volatile private var carPlayConnected = false
+    private var nativeAndroidAuto = false
+    private var carPlaySessionKnown = false
+
+    fun onProjectionDevice(state: MediaCenterConstant.DeviceState) = synchronized(mediaCallbackLock) {
+        nativeAndroidAuto = state == MediaCenterConstant.DeviceState.DEVICE_CPAA_CONNECTED_AA
+        onCarPlayConnection(state == MediaCenterConstant.DeviceState.DEVICE_CPAA_CONNECTED_CP)
+    }
+
+    fun isCarPlayConfirmed() = carPlayConnected
+
+    fun onAndroidAutoSession(available: Boolean) {
+        if (repository.snapshot().sources.any { it.id == BridgeAudioSource.ANDROID_AUTO.name && it.available == available }) return
+        repository.update { before ->
+            before.copy(sources = before.sources.map {
+                if (it.id == BridgeAudioSource.ANDROID_AUTO.name) it.copy(connected = available, available = available)
+                else it
+            })
+        }
+    }
+
+    fun onCarPlayConnection(connected: Boolean) = synchronized(mediaCallbackLock) {
+        carPlaySessionKnown = true
+        if (carPlayConnected == connected || connected && nativeAndroidAuto) return@synchronized
+        carPlayConnected = connected
+        repository.update { before ->
+            val updated = before.copy(sources = before.sources.map {
+                if (it.id == BridgeAudioSource.CARPLAY.name) it.copy(connected = connected, available = connected)
+                else it
+            })
+            when {
+                before.audioSource != BridgeAudioSource.CPAA.name || isOpenHeadunitPackage(before.ownerPackage) -> updated
+                connected -> updated.copy(ownerPackage = CARPLAY_MEDIA_SESSION_PACKAGE)
+                else -> updated.withoutMedia().copy(
+                    ownerPackage = "", ownerApp = "", artworkUri = "", artworkRevision = updated.artworkRevision + 1,
+                )
+            }
+        }
+        if (repository.snapshot().audioSource == BridgeAudioSource.CPAA.name) cpaaArtworkFallback.onBridgeStateChanged()
+    }
+
     private var oneOsCpaaAvailability: Pair<Boolean, Boolean> = false to false
     private val reportedLostSources = mutableSetOf<BridgeAudioSource>()
     private var lastPlayingRealtimeMs: Long = 0L
@@ -160,6 +201,9 @@ class MediaStateHub(
         synchronized(mediaCallbackLock) {
             onOnlineInterrupted(null)
             clusterMediaBridge?.setActiveSource(null)
+            carPlaySessionKnown = false
+            nativeAndroidAuto = false
+            carPlayConnected = false
             oneOsCpaaAvailability = false to false
             val before = repository.snapshot()
             val preserveAndroidOnline = before.effectiveOneOsSourceName() == BridgeAudioSource.ONLINE.name &&
@@ -235,15 +279,15 @@ class MediaStateHub(
                 clearOpenHeadunitPlayback()
             }
             reportedLostSources.remove(selected)
-            if (pending?.displayTarget == BridgeAudioSource.CPAA) {
-                reportedLostSources.remove(BridgeAudioSource.CPAA)
+            if (pending?.displayTarget == BridgeAudioSource.ANDROID_AUTO) {
+                reportedLostSources.remove(BridgeAudioSource.ANDROID_AUTO)
             }
             clusterMediaBridge?.setActiveSource(selected)
             onlineSourcePolicy.onAudioSource(selected)
             repository.update { before ->
                 val keepOpenHeadunit = selected == BridgeAudioSource.ONLINE &&
                     pending?.displayTarget != BridgeAudioSource.ONLINE &&
-                    (pending?.displayTarget == BridgeAudioSource.CPAA || isOpenHeadunitPackage(before.ownerPackage))
+                    isOpenHeadunitPackage(before.ownerPackage)
                 val displaySelected = if (keepOpenHeadunit) BridgeAudioSource.CPAA else selected
                 val sourceChanged = before.effectiveOneOsSourceName() != selected.name ||
                     before.audioSource != displaySelected.name
@@ -288,7 +332,7 @@ class MediaStateHub(
             nextSourceTransitionGeneration++
             val generation = nextSourceTransitionGeneration
             pendingSourceTransition = PendingSourceTransition(generation, target, displayTarget)
-            if (displayTarget != BridgeAudioSource.CPAA) {
+            if (displayTarget != BridgeAudioSource.ANDROID_AUTO) {
                 clearOpenHeadunitPlayback()
             } else {
                 openHeadunitEnded = false
@@ -431,7 +475,7 @@ class MediaStateHub(
             openHeadunitEnded = false
             openHeadunitEndedAtMs = null
             openHeadunitSpontaneousBtAtMs = null
-            reportedLostSources.remove(BridgeAudioSource.CPAA)
+            reportedLostSources.remove(BridgeAudioSource.ANDROID_AUTO)
         }
     }
 
@@ -450,6 +494,7 @@ class MediaStateHub(
             val spontaneousBtAtMs = openHeadunitSpontaneousBtAtMs
             clearOpenHeadunitPlayback()
             openHeadunitProjecting = false
+            onAndroidAutoSession(false)
             openHeadunitEnded = true
             val now = android.os.SystemClock.elapsedRealtime()
             openHeadunitEndedAtMs = now
@@ -461,7 +506,7 @@ class MediaStateHub(
             val shouldReport = !settingsRestart &&
                 wasPlaying != null &&
                 !spontaneousBtExpired &&
-                reportedLostSources.add(BridgeAudioSource.CPAA)
+                reportedLostSources.add(BridgeAudioSource.ANDROID_AUTO)
             Timber.i(
                 "Open Headunit disconnected: settingsRestart=%b projecting=%b wasPlaying=%s recentlyPlaying=%b spontaneousBtExpired=%b report=%b",
                 settingsRestart,
@@ -474,7 +519,7 @@ class MediaStateHub(
             if (shouldReport) effectiveWasPlaying else null
         }
         if (lostWasPlaying != null) {
-            onActiveSourceLost(BridgeAudioSource.CPAA, lostWasPlaying)
+            onActiveSourceLost(BridgeAudioSource.ANDROID_AUTO, lostWasPlaying)
         }
     }
 
@@ -537,7 +582,7 @@ class MediaStateHub(
             val openHeadunitOwned = isOpenHeadunitPackage(snapshot.ownerPackage) ||
                 openHeadunitWasPlaying != null
             val lostSource = if (openHeadunitOwned) {
-                BridgeAudioSource.CPAA
+                BridgeAudioSource.ANDROID_AUTO
             } else {
                 BridgeAudioSource.ONLINE
             }
@@ -556,13 +601,13 @@ class MediaStateHub(
             if (wasActiveOnline) {
                 clearPlayback()
                 // Once OHU has advertised projection, defer to its disconnect event and reason.
-                val waitsForOpenHeadunit = lostSource == BridgeAudioSource.CPAA &&
+                val waitsForOpenHeadunit = lostSource == BridgeAudioSource.ANDROID_AUTO &&
                     (openHeadunitProjecting || openHeadunitEnded)
                 if (waitsForOpenHeadunit && openHeadunitProjecting && openHeadunitWasPlaying != null) {
                     onWaitingForOpenHeadunitDisconnect()
                 }
                 if ((hadOwner || openHeadunitOwned) && !waitsForOpenHeadunit) {
-                    if (lostSource == BridgeAudioSource.CPAA) clearOpenHeadunitPlayback()
+                    if (lostSource == BridgeAudioSource.ANDROID_AUTO) clearOpenHeadunitPlayback()
                     if (reportedLostSources.add(lostSource)) onActiveSourceLost(lostSource, wasPlaying)
                 }
             }
@@ -589,11 +634,7 @@ class MediaStateHub(
             return null
         }
         val bridgeState = repository.snapshot()
-        val acceptingOpenHeadunitCpaa = isOpenHeadunitPackage(ownerPackage) &&
-            bridgeState.audioSource == BridgeAudioSource.CPAA.name &&
-            bridgeState.ownerPackage.isBlank()
         if (bridgeState.backendConnected &&
-            !acceptingOpenHeadunitCpaa &&
             bridgeState.effectiveOneOsSourceName() !in setOf(
                 BridgeAudioSource.ONLINE.name,
                 BridgeAudioSource.UNKNOWN.name,
@@ -649,7 +690,7 @@ class MediaStateHub(
 
         val isOpenHeadunit = isOpenHeadunitPackage(ownerPackage)
         if (isOpenHeadunit) {
-            reportedLostSources.remove(BridgeAudioSource.CPAA)
+            reportedLostSources.remove(BridgeAudioSource.ANDROID_AUTO)
             updateOpenHeadunitPlayback(state?.state == PlaybackState.STATE_PLAYING)
         } else if (PlayerSessionSelector.isPlaying(state?.state)) {
             clearOpenHeadunitPlayback()
@@ -738,6 +779,8 @@ class MediaStateHub(
 
     fun onCarPlayNowPlaying(info: NowPlayingInfo) {
         synchronized(mediaCallbackLock) {
+            if (!carPlayConnected && (carPlaySessionKnown || info.mediaItemTitle.isNullOrBlank())) return
+            if (!carPlayConnected) onCarPlayConnection(true)
             val snapshot = repository.snapshot()
             if (snapshot.audioSource != BridgeAudioSource.CPAA.name ||
                 isOpenHeadunitPackage(snapshot.ownerPackage)
@@ -777,17 +820,22 @@ class MediaStateHub(
 
     fun onCarPlayNativeArtwork(artwork: NormalizedArtwork, nowPlaying: NowPlayingInfo?) {
         synchronized(mediaCallbackLock) {
-            if (artwork.uri.isBlank()) return
+            if (artwork.uri.isBlank() || !carPlayConnected) return
             val snapshot = repository.snapshot()
             val title = nowPlaying?.mediaItemTitle.orEmpty()
             val artist = nowPlaying?.mediaItemArtist.orEmpty()
             if (snapshot.audioSource == BridgeAudioSource.CPAA.name &&
-                !isOpenHeadunitPackage(snapshot.ownerPackage) && snapshot.title.isBlank()
+                snapshot.ownerPackage == "com.autolink.carplay" && snapshot.title.isBlank()
             ) {
                 repository.update { it.copy(title = title, artist = it.artist.ifBlank { artist }) }
             }
             cpaaArtworkFallback.onNativeArtwork(title, artist, artwork.uri)
         }
+    }
+
+    private fun acceptsNativeCallback(source: MediaCenterConstant.AudioSource): Boolean {
+        val snapshot = repository.snapshot()
+        return snapshot.audioSource == source.toBridgeSource().name && !isOpenHeadunitPackage(snapshot.ownerPackage)
     }
 
     fun onOneOsMediaData(source: MediaCenterConstant.AudioSource, data: MediaData?) {
@@ -797,7 +845,7 @@ class MediaStateHub(
     }
 
     private fun onOneOsMediaDataLocked(source: MediaCenterConstant.AudioSource, data: MediaData?) {
-        if (data == null || repository.snapshot().audioSource != source.toBridgeSource().name) return
+        if (data == null || !acceptsNativeCallback(source)) return
         val meaningful = !data.id.isNullOrBlank() || !data.name.isNullOrBlank() ||
             !data.artist.isNullOrBlank()
         if (!onlineSourcePolicy.acceptOneOs(source.toBridgeSource(), meaningful)) return
@@ -863,7 +911,7 @@ class MediaStateHub(
         source: MediaCenterConstant.AudioSource,
         state: MediaCenterConstant.PlayState,
     ) {
-        if (repository.snapshot().audioSource != source.toBridgeSource().name) return
+        if (!acceptsNativeCallback(source)) return
         if (!onlineSourcePolicy.acceptOneOs(source.toBridgeSource())) return
         val androidState = when (state) {
             MediaCenterConstant.PlayState.MUSIC_STATE_PLAY -> PlaybackState.STATE_PLAYING
@@ -903,7 +951,7 @@ class MediaStateHub(
         position: Long,
         duration: Long,
     ) {
-        if (repository.snapshot().audioSource != source.toBridgeSource().name) return
+        if (!acceptsNativeCallback(source)) return
         if (!onlineSourcePolicy.acceptOneOs(source.toBridgeSource())) return
         val speed = if (repository.snapshot().playbackState == PlaybackState.STATE_PLAYING) 1f else 0f
         repository.updateProgress(position, duration, speed)
@@ -1240,7 +1288,7 @@ class MediaStateHub(
         MediaCenterConstant.AudioSource.AUDIO_SOURCE_BT -> "com.android.bluetooth"
         MediaCenterConstant.AudioSource.AUDIO_SOURCE_USB -> "com.geely.usbservice"
         MediaCenterConstant.AudioSource.AUDIO_SOURCE_RADIO -> "com.geely.radio.service"
-        MediaCenterConstant.AudioSource.AUDIO_SOURCE_CPAA -> "com.autolink.carplay"
+        MediaCenterConstant.AudioSource.AUDIO_SOURCE_CPAA -> ownerPackageFor(BridgeAudioSource.CPAA)
         MediaCenterConstant.AudioSource.AUDIO_SOURCE_YUNTING -> "com.geely.mediacenterservice"
         MediaCenterConstant.AudioSource.AUDIO_SOURCE_ONLINE,
         MediaCenterConstant.AudioSource.AUDIO_SOURCE_OTHER,
@@ -1254,7 +1302,8 @@ class MediaStateHub(
         BridgeAudioSource.BT -> "com.android.bluetooth"
         BridgeAudioSource.USB -> "com.geely.usbservice"
         BridgeAudioSource.RADIO -> "com.geely.radio.service"
-        BridgeAudioSource.CPAA -> "com.autolink.carplay"
+        BridgeAudioSource.CPAA -> if (carPlayConnected) "com.autolink.carplay" else ""
+        BridgeAudioSource.CARPLAY, BridgeAudioSource.ANDROID_AUTO -> ""
         BridgeAudioSource.YUNTING -> "com.geely.mediacenterservice"
         BridgeAudioSource.ONLINE,
         BridgeAudioSource.OTHER,

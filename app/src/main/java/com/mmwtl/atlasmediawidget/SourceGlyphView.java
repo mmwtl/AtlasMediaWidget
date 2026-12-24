@@ -34,7 +34,18 @@ final class SourceGlyphView extends View {
             case RADIO -> drawRadio(canvas);
             case USB -> drawUsb(canvas);
             case ONLINE -> drawOnline(canvas);
-            case CPAA -> drawPhoneProjection(canvas);
+            case CPAA, CARPLAY -> drawPhoneProjection(canvas);
+            case ANDROID_AUTO -> {
+                float w = getWidth(), h = getHeight();
+                paint.setStyle(Paint.Style.FILL);
+                path.reset();
+                path.moveTo(w * .5f, h * .08f);
+                path.lineTo(w * .91f, h * .89f);
+                path.lineTo(w * .5f, h * .68f);
+                path.lineTo(w * .09f, h * .89f);
+                path.close();
+                canvas.drawPath(path, paint);
+            }
             default -> drawNote(canvas);
         }
     }

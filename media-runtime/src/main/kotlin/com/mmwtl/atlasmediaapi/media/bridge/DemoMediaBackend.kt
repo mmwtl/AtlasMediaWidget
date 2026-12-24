@@ -126,7 +126,12 @@ class DemoMediaBackend(
                 artworkResId = R.drawable.demo_coastal_dawn,
             ),
         ),
-    )
+    ).let { tracks ->
+        tracks + mapOf(
+            BridgeAudioSource.CARPLAY to tracks.getValue(BridgeAudioSource.CPAA),
+            BridgeAudioSource.ANDROID_AUTO to tracks.getValue(BridgeAudioSource.CPAA).reversed(),
+        )
+    }
 
     private val fallbackStations = listOf(
         station("demo:radio:101700", 101_700, "101.7 MHz", "Atlas FM", "Atlas FM", "Pop", true, Color.rgb(255, 112, 67)),
@@ -393,7 +398,7 @@ class DemoMediaBackend(
             BridgeAudioSource.BT,
             BridgeAudioSource.ONLINE,
             BridgeAudioSource.YUNTING,
-            BridgeAudioSource.CPAA,
+            BridgeAudioSource.CPAA, BridgeAudioSource.CARPLAY, BridgeAudioSource.ANDROID_AUTO,
         )
 
         fun Int.floorMod(modulus: Int): Int = ((this % modulus) + modulus) % modulus

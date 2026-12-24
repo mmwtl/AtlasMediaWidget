@@ -29,6 +29,7 @@ class CarPlayNativeBridge(
     private val artworkRepository: ArtworkRepository,
     private val onArtworkUpdated: (NormalizedArtwork, NowPlayingInfo?) -> Unit,
     private val onNowPlayingUpdated: (NowPlayingInfo) -> Unit = {},
+    private val onSessionChanged: (Boolean) -> Unit = {},
 ) {
     companion object {
         const val CARPLAY_PACKAGE = "com.autolink.carplay"
@@ -36,6 +37,8 @@ class CarPlayNativeBridge(
         private const val DESCRIPTOR = "com.autolink.carplay.common.aidl.ICarPlayService"
         private const val TRANSACTION_START_NOW_PLAYING_UPDATES = 9
         private const val TRANSACTION_STOP_NOW_PLAYING_UPDATES = 10
+        private const val TRANSACTION_GET_SESSION_STATUS = 17
+        private const val SESSION_ACTIVE = 2
         private const val TRANSACTION_SEND_HID_EVENT_OVER_IAP = 27
 
         // Bits of the iAP2 media HID report (CarPlayService MediaHidReport). The firmware's
@@ -53,7 +56,7 @@ class CarPlayNativeBridge(
 
     private val isStarted = AtomicBoolean(false)
     private var isBound = false
-    private var remoteBinder: IBinder? = null
+    @Volatile private var remoteBinder: IBinder? = null
     private var reconnectJob: Job? = null
 
     var isConnected: Boolean = false
@@ -65,6 +68,25 @@ class CarPlayNativeBridge(
 
     val isPlaying: Boolean
         get() = lastNowPlaying?.playbackStatus == 1
+
+    /** G636 ICarPlayService.getSessionStatus, also used by AtlasLauncher. Binding alone proves nothing. */
+    fun refreshSession() {
+        val binder = remoteBinder ?: return
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        try {
+            data.writeInterfaceToken(DESCRIPTOR)
+            if (!binder.transact(TRANSACTION_GET_SESSION_STATUS, data, reply, 0)) return
+            reply.readException()
+            val status = reply.readInt()
+            if (binder === remoteBinder && status in 1..4) onSessionChanged(status == SESSION_ACTIVE)
+        } catch (error: Exception) {
+            Timber.w(error, "Cannot read CarPlay session")
+        } finally {
+            reply.recycle()
+            data.recycle()
+        }
+    }
 
     fun play(): Boolean = sendMediaCommand(IAP_HID_PLAYBACK_PLAY)
 
@@ -113,6 +135,7 @@ class CarPlayNativeBridge(
         Timber.tag("CarPlayNativeBridge").w("CarPlay service binder died, scheduling reconnect")
         remoteBinder = null
         isConnected = false
+        onSessionChanged(false)
         scheduleReconnect()
     }
 
@@ -149,6 +172,7 @@ class CarPlayNativeBridge(
             remoteBinder = service
             isConnected = true
             service?.linkToDeath(deathRecipient, 0)
+            scope.launch(Dispatchers.IO) { refreshSession() }
             registerNowPlayingUpdates(service)
         }
 
@@ -156,6 +180,7 @@ class CarPlayNativeBridge(
             Timber.tag("CarPlayNativeBridge").w("Disconnected from CarPlayService: %s", name)
             remoteBinder = null
             isConnected = false
+            onSessionChanged(false)
             scheduleReconnect()
         }
     }

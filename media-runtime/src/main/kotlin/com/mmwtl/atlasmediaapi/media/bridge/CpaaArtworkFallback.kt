@@ -105,8 +105,7 @@ class CpaaArtworkFallback(
 
     fun onNativeArtwork(title: String, artist: String, uri: String) = synchronized(lock) {
         val snapshot = repository.snapshot()
-        val active = snapshot.audioSource == BridgeAudioSource.CPAA.name &&
-            !isOpenHeadunitPackage(snapshot.ownerPackage)
+        val active = snapshot.isCarPlay()
         val track = if (title.isNotBlank()) ArtworkTrackIdentity("", title, artist)
             else if (active) snapshot.artworkTrack() else return@synchronized
         nativeTrack = track
@@ -140,16 +139,14 @@ class CpaaArtworkFallback(
         val shouldClear = synchronized(lock) {
             val snapshot = repository.snapshot()
             if (snapshot.backendConnected &&
-                snapshot.audioSource == BridgeAudioSource.CPAA.name &&
-                !isOpenHeadunitPackage(snapshot.ownerPackage)
+                snapshot.isCarPlay()
             ) {
                 false
             } else {
                 sequence++
                 currentTrack = null
                 oneOsArtworkAvailable = false
-                val clear = fallbackApplied ||
-                    (!isOpenHeadunitPackage(snapshot.ownerPackage) && snapshot.artworkUri.isNotBlank())
+                val clear = fallbackApplied && !isOpenHeadunitPackage(snapshot.ownerPackage)
                 fallbackApplied = false
                 clear
             }
@@ -161,7 +158,7 @@ class CpaaArtworkFallback(
         var shouldClear = false
         val request = synchronized(lock) {
             val snapshot = repository.snapshot()
-            if (!snapshot.backendConnected || snapshot.audioSource != BridgeAudioSource.CPAA.name) {
+            if (!snapshot.backendConnected || !snapshot.isCarPlay()) {
                 sequence++
                 currentTrack = null
                 oneOsArtworkAvailable = false
@@ -202,7 +199,7 @@ class CpaaArtworkFallback(
             sessionCandidate = candidate
             val snapshot = repository.snapshot()
             val track = currentTrack
-            if (!snapshot.backendConnected || snapshot.audioSource != BridgeAudioSource.CPAA.name ||
+            if (!snapshot.backendConnected || !snapshot.isCarPlay() ||
                 track == null || oneOsArtworkAvailable
             ) {
                 null
@@ -240,7 +237,7 @@ class CpaaArtworkFallback(
             val uriToPublish = synchronized(lock) {
                 if (sequence != requestId) return@normalize
                 val snapshot = repository.snapshot()
-                if (!snapshot.backendConnected || snapshot.audioSource != BridgeAudioSource.CPAA.name) {
+                if (!snapshot.backendConnected || !snapshot.isCarPlay()) {
                     return@normalize
                 }
                 val current = currentTrack ?: return@normalize
@@ -283,13 +280,18 @@ class CpaaArtworkFallback(
 
     private fun publishArtwork(uri: String) {
         repository.update {
-            if (it.artworkUri == uri) it else it.copy(
+            if (it.artworkUri == uri || isOpenHeadunitPackage(it.ownerPackage) ||
+                (uri.isNotEmpty() && !it.isCarPlay())
+            ) it else it.copy(
                 artworkUri = uri,
                 artworkRevision = it.artworkRevision + 1L,
             )
         }
     }
 }
+
+private fun MediaSnapshot.isCarPlay() =
+    audioSource == BridgeAudioSource.CPAA.name && ownerPackage == CARPLAY_MEDIA_SESSION_PACKAGE
 
 private fun MediaSnapshot.artworkTrack() = ArtworkTrackIdentity(
     mediaId = mediaId,

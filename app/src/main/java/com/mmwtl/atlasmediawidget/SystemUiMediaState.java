@@ -407,6 +407,10 @@ final class SystemUiMediaState {
 
     private static String resolveSourceLabel(MediaSource.Id rawSource, MediaSnapshot snapshot,
             String packageName, Function<String, String> appLabelResolver) {
+        if (rawSource == MediaSource.Id.CPAA) {
+            MediaSource.Id projection = rawSource.projection(snapshot.ownerPackage);
+            return projection == MediaSource.Id.CPAA ? "CPAA" : projection.label();
+        }
         if (!packageName.isEmpty()) {
             if (appLabelResolver != null) {
                 String resolved = clean(appLabelResolver.apply(packageName));
@@ -423,7 +427,7 @@ final class SystemUiMediaState {
             case BT -> "Bluetooth";
             case USB -> "USB";
             case YUNTING -> "Yunting";
-            case CPAA -> MediaSource.Id.CPAA.label();
+            case CPAA, CARPLAY, ANDROID_AUTO -> rawSource.label();
             case ONLINE -> {
                 String ownerApp = clean(snapshot.ownerApp);
                 if (!ownerApp.isEmpty() && !RAW_SOURCE_LABELS.contains(ownerApp)) yield ownerApp;

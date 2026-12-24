@@ -666,6 +666,7 @@ public class AtlasMediaWidgetTest {
         return Shadows.shadowOf(AtlasMediaWidgetProvider.click(context, 41, action, false)).getSavedIntent();
     }
 
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     @Test public void sourceChooserRendersAndRoutesSelectionInsideWidget() {
         Bundle options = new Bundle();
         options.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 400);
@@ -678,7 +679,11 @@ public class AtlasMediaWidgetTest {
         assertFalse(frame.card.widgetSourceOption(1).isEnabled());
         assertFalse(frame.card.widgetSourceOption(3).isEnabled());
         View rendered = frame.views.apply(context, null);
-        assertEquals(3, ((ViewGroup) rendered.findViewById(R.id.widget_targets)).getChildCount());
+        assertTrue(frame.card.widgetSourceOption(4).isEnabled());
+        assertTrue(frame.card.widgetSourceOption(5).isEnabled());
+        assertNotNull(find(frame.card, "CarPlay"));
+        assertNotNull(find(frame.card, "Android Auto"));
+        assertEquals(5, ((ViewGroup) rendered.findViewById(R.id.widget_targets)).getChildCount());
         PendingIntent source = AtlasMediaWidgetProvider.click(context, 41, "sources", true);
         Intent intent = Shadows.shadowOf(source).getSavedIntent();
         assertEquals(new ComponentName(context, OverlayService.class), intent.getComponent());
@@ -911,6 +916,8 @@ public class AtlasMediaWidgetTest {
                 base.audioSource, base.appSource, List.of(
                 new MediaSource(MediaSource.Id.RADIO, true, true, false,
                         MediaBridgeContract.CAP_SET_SOURCE),
+                new MediaSource(MediaSource.Id.CARPLAY, true, true, false, MediaBridgeContract.CAP_SET_SOURCE),
+                new MediaSource(MediaSource.Id.ANDROID_AUTO, true, true, false, MediaBridgeContract.CAP_SET_SOURCE),
                 new MediaSource(MediaSource.Id.BT, false, false, false,
                         MediaBridgeContract.CAP_SET_SOURCE),
                 new MediaSource(MediaSource.Id.ONLINE, true, true, true,

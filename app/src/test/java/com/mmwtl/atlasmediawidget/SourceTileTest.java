@@ -22,10 +22,19 @@ public class SourceTileTest {
     private static final SourceTile YANDEX = SourceTile.player("ru.yandex.music");
     private static final SourceTile AIMP = SourceTile.player("com.aimp.player");
 
-    @Test public void missingSettingKeepsTheStockFiveTiles() {
+    @Test public void missingSettingKeepsTheStockSixTiles() {
         assertEquals(SourceTile.DEFAULT, SourceTile.decode(null));
         assertEquals(SourceTile.DEFAULT, SourceTile.decode(""));
-        assertEquals("RADIO,BT,USB,ONLINE,CPAA", SourceTile.encode(SourceTile.DEFAULT));
+        assertEquals("RADIO,BT,USB,ONLINE,CARPLAY,ANDROID_AUTO", SourceTile.encode(SourceTile.DEFAULT));
+    }
+
+    @Test public void legacyProjectionExpandsWithoutEvictingAnExistingPlayer() {
+        assertEquals(SourceTile.DEFAULT, SourceTile.decode("RADIO,BT,USB,ONLINE,CPAA"));
+        assertEquals("CARPLAY,BT,USB,ONLINE,RADIO,player:a.b",
+                SourceTile.encode(SourceTile.decode("CPAA,BT,USB,ONLINE,RADIO,player:a.b")));
+        assertEquals(4, SourceTile.selectedIndex(SourceTile.DEFAULT, MediaSource.Id.CPAA, "com.autolink.carplay"));
+        assertEquals(5, SourceTile.selectedIndex(SourceTile.DEFAULT, MediaSource.Id.CPAA, "com.geely.headunitrevived"));
+        assertEquals(-1, SourceTile.selectedIndex(SourceTile.DEFAULT, MediaSource.Id.CPAA, ""));
     }
 
     @Test public void tilesRoundTripInTheirOrder() {

@@ -178,6 +178,17 @@ class CpaaArtworkFallbackTest {
     }
 
     @Test
+    fun `pending CarPlay cover cannot replace Android Auto artwork for the same song`() {
+        val fixture = fixture(track("track-1", "Song", "Artist"))
+        fixture.fallback.onOneOsTrack(ArtworkInput())
+        fixture.fallback.onMediaSession(candidate(track("track-1", "Song", "Artist"), "fallback"))
+        fixture.repository.update { it.copy(ownerPackage = "com.geely.headunitrevived", artworkUri = "content://aa") }
+        fixture.normalizer.complete(0, "content://carplay")
+        fixture.fallback.onNativeArtwork("Song", "Artist", "content://native")
+        assertEquals("content://aa", fixture.repository.snapshot().artworkUri)
+    }
+
+    @Test
     fun `leaving CPAA clears fallback artwork`() {
         val fixture = fixture(track("track-1", "Song", "Artist"))
         fixture.fallback.onOneOsTrack(ArtworkInput())
