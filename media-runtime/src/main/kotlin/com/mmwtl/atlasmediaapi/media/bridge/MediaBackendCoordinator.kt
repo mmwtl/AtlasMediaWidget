@@ -243,17 +243,17 @@ class MediaBackendCoordinator(
             return
         }
         onlineClusterJob = scope.launch(Dispatchers.IO) {
-            var lastProjection: BridgeAudioSource? = null
+            var lastOwner: String? = null
             stateRepository.snapshots.collect { snapshot ->
                 // Both projections can stay connected. Only a new playing owner takes over audio.
-                val projection = snapshot.playingProjection()
-                if (projection != null && projection != lastProjection &&
-                    stateRepository.snapshot().playingProjection() == projection
+                val owner = snapshot.playingOwner()
+                if (owner != null && owner != lastOwner &&
+                    stateRepository.snapshot().playingOwner() == owner
                 ) {
-                    runCatching { commandHost.pauseOtherProjection(projection) }
-                        .onFailure { Timber.w(it, "Could not pause competing projection") }
+                    runCatching { commandHost.pauseCompetingSources(owner) }
+                        .onFailure { Timber.w(it, "Could not pause competing sources") }
                 }
-                lastProjection = projection
+                lastOwner = owner
                 runCatching { publishOnlineToCluster(snapshot) }.onFailure { Timber.w(it, "Online DIM update failed") }
             }
         }
@@ -831,11 +831,15 @@ internal enum class SourceLossRecoveryResult {
     ABORTED,
 }
 
-internal fun MediaSnapshot.playingProjection(): BridgeAudioSource? {
-    if (audioSource != BridgeAudioSource.CPAA.name || playbackState != PlaybackState.STATE_PLAYING) return null
-    return when {
-        ownerPackage == CARPLAY_MEDIA_SESSION_PACKAGE -> BridgeAudioSource.CARPLAY
-        isOpenHeadunitPackage(ownerPackage) -> BridgeAudioSource.ANDROID_AUTO
+internal fun MediaSnapshot.playingOwner(): String? {
+    if (playbackState != PlaybackState.STATE_PLAYING || ownerPackage.isBlank()) return null
+    return when (audioSource) {
+        BridgeAudioSource.CPAA.name -> ownerPackage.takeIf {
+            it == CARPLAY_MEDIA_SESSION_PACKAGE || isOpenHeadunitPackage(it)
+        }
+        BridgeAudioSource.ONLINE.name -> ownerPackage.takeUnless {
+            it in CARPLAY_MEDIA_SESSION_PACKAGES || isOpenHeadunitPackage(it)
+        }
         else -> null
     }
 }

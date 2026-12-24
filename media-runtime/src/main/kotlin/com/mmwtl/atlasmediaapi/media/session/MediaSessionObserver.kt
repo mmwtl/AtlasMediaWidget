@@ -370,7 +370,7 @@ class MediaSessionObserver(
         }
     }
 
-    private fun isNativeBluetoothController(controller: MediaController): Boolean {
+    internal fun isNativeBluetoothController(controller: MediaController): Boolean {
         val packageName = controller.packageName?.lowercase(java.util.Locale.ROOT).orEmpty()
         return packageName == "com.android.bluetooth" ||
             packageName.contains("bluetooth") ||

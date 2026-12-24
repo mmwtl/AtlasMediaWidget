@@ -8,15 +8,20 @@ import org.junit.Test
 
 class MediaBackendCoordinatorTest {
     @Test
-    fun `only confirmed projection playback can pause the other projection`() {
+    fun `only confirmed Online or projection playback can pause competing sources`() {
         val cp = MediaSnapshot(audioSource = "CPAA", ownerPackage = "com.autolink.carplay",
             playbackState = android.media.session.PlaybackState.STATE_PLAYING)
         val aa = cp.copy(ownerPackage = "com.andrerinas.headunitrevived")
-        assertEquals(BridgeAudioSource.CARPLAY, cp.playingProjection())
-        assertEquals(BridgeAudioSource.ANDROID_AUTO, aa.playingProjection())
-        assertEquals(null, cp.copy(ownerPackage = "").playingProjection())
-        assertEquals(null, aa.copy(audioSource = "RADIO").playingProjection())
-        assertEquals(null, cp.copy(playbackState = android.media.session.PlaybackState.STATE_PAUSED).playingProjection())
+        assertEquals(cp.ownerPackage, cp.playingOwner())
+        assertEquals(aa.ownerPackage, aa.playingOwner())
+        val online = cp.copy(audioSource = "ONLINE", ownerPackage = "com.aimp.player")
+        assertEquals("com.aimp.player", online.playingOwner())
+        assertEquals(null, online.copy(ownerPackage = "").playingOwner())
+        assertEquals(null, online.copy(ownerPackage = aa.ownerPackage).playingOwner())
+        assertEquals(null, online.copy(playbackState = android.media.session.PlaybackState.STATE_PAUSED).playingOwner())
+        assertEquals(null, cp.copy(ownerPackage = "").playingOwner())
+        assertEquals(null, aa.copy(audioSource = "RADIO").playingOwner())
+        assertEquals(null, cp.copy(playbackState = android.media.session.PlaybackState.STATE_PAUSED).playingOwner())
     }
 
     @Test

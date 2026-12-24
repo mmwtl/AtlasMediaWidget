@@ -546,17 +546,19 @@ class AndroidMediaCommandHost(
         return playing
     }
 
-    private fun pauseOtherPlayers(packageName: String) {
-        sessionObserver.getActiveControllers()
+    private fun pauseOtherPlayers(packageName: String): List<MediaController> {
+        val playing = sessionObserver.getActiveControllers()
             .filter {
                 it.packageName != packageName &&
                     it.packageName !in CARPLAY_MEDIA_SESSION_PACKAGES &&
+                    !sessionObserver.isNativeBluetoothController(it) &&
                     PlayerSessionSelector.isPlaying(it.playbackState?.state)
             }
-            .forEach { other ->
-                Timber.i("Pausing %s after switching to %s", other.packageName, packageName)
-                runCatching { other.transportControls.pause() }.onFailure(Timber::w)
-            }
+        playing.forEach { other ->
+            Timber.i("Pausing %s after switching to %s", other.packageName, packageName)
+            runCatching { other.transportControls.pause() }.onFailure(Timber::w)
+        }
+        return playing
     }
 
     private fun openHeadunitController(): MediaController? {
@@ -571,16 +573,13 @@ class AndroidMediaCommandHost(
         }
     }
 
-    internal fun pauseOtherProjection(playing: BridgeAudioSource) {
-        when (playing) {
-            BridgeAudioSource.CARPLAY -> pauseOpenHeadunitSessions()
-            BridgeAudioSource.ANDROID_AUTO -> {
-                // CarPlay is controlled through iAP, not the Android player sessions.
-                if (stateHub?.isCarPlayConfirmed() == true && carPlayBridge?.pause() != true) {
-                    Timber.w("CarPlay pause was not delivered after Android Auto started")
-                }
-            }
-            else -> Unit
+    internal fun pauseCompetingSources(owner: String) {
+        pauseOtherPlayers(owner)
+        // G636 can resume a paused iPhone after a redundant iAP pause.
+        if (owner != CARPLAY_MEDIA_SESSION_PACKAGE && stateHub?.isCarPlayConfirmed() == true &&
+            carPlayBridge?.isPlaying == true && !carPlayBridge.pause()
+        ) {
+            Timber.w("CarPlay pause was not delivered after %s started", owner)
         }
     }
 
@@ -876,20 +875,23 @@ class AndroidMediaCommandHost(
 
             MediaCenterConstant.AudioSource.AUDIO_SOURCE_CPAA -> {
                 if (stateHub?.isCarPlayConfirmed() != true) return false
-                // Give OHU a bounded window to pause before sending Play to the iPhone.
-                val previous = openHeadunitController()
-                if (previous != null && PlayerSessionSelector.isPlaying(previous.playbackState?.state)) {
-                    pauseOpenHeadunitSessions()
-                    for (waitMs in sourcePollDelaysMs) {
-                        if (!PlayerSessionSelector.isPlaying(previous.playbackState?.state)) break
-                        delay(waitMs)
-                    }
+                // Wait briefly for Online and OHU to pause before starting the iPhone.
+                val previous = pauseOtherPlayers(CARPLAY_MEDIA_SESSION_PACKAGE)
+                for (waitMs in sourcePollDelaysMs) {
+                    if (previous.none { PlayerSessionSelector.isPlaying(it.playbackState?.state) }) break
+                    delay(waitMs)
                 }
-                sourceSwitch.playAndConfirm(
-                    target = targetSource,
-                    sendPlay = { carPlayBridge?.play() == true },
-                    isPlaying = { carPlayBridge?.isPlaying == true },
-                )
+                // G636 may acknowledge iAP Play after the normal retry interval. A second
+                // press before that callback can leave the phone paused again.
+                val bridge = carPlayBridge ?: return false
+                if (center.currentAudioSource != target) return false
+                if (!bridge.isPlaying && !bridge.play()) return false
+                for (waitMs in autoplayConfirmDelaysMs) {
+                    if (bridge.isPlaying) break
+                    delay(waitMs)
+                    if (center.currentAudioSource != target) return false
+                }
+                bridge.isPlaying
             }
 
             MediaCenterConstant.AudioSource.AUDIO_SOURCE_ONLINE -> {

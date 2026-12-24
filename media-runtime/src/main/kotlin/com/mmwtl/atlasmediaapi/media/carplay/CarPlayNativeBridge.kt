@@ -63,7 +63,7 @@ class CarPlayNativeBridge(
         private set
     var lastCoverTimestamp: Long = 0L
         private set
-    var lastNowPlaying: NowPlayingInfo? = null
+    @Volatile var lastNowPlaying: NowPlayingInfo? = null
         private set
 
     val isPlaying: Boolean
