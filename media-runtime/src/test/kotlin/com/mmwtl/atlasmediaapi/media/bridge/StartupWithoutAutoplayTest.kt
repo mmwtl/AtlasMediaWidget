@@ -1,10 +1,17 @@
 package com.mmwtl.atlasmediaapi.media.bridge
 
 import android.content.Context
+import android.media.session.MediaController
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.os.Bundle
+import android.os.ResultReceiver
 import android.os.Binder
 import android.os.IBinder
 import com.geely.lib.oneosapi.OneOSApiManager
 import com.geely.lib.oneosapi.mediacenter.IMediaCenter
+import com.geely.lib.oneosapi.mediacenter.IMusicManager
+import com.geely.lib.oneosapi.mediacenter.constant.MediaCenterConstant.PlayState
 import com.geely.lib.oneosapi.mediacenter.IRadioManager
 import com.geely.lib.oneosapi.mediacenter.MediaCenterManager
 import com.geely.lib.oneosapi.mediacenter.constant.MediaCenterConstant.AudioSource
@@ -14,6 +21,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.robolectric.Shadows.shadowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -23,11 +34,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
-/** Startup with the radio as the default source must leave it explicitly paused. */
+
 @RunWith(RobolectricTestRunner::class)
 class StartupWithoutAutoplayTest {
     private val calls = mutableListOf<String>()
     private var source = AudioSource.AUDIO_SOURCE_BT
+    private var musicState = PlayState.MUSIC_STATE_PAUSE
+    private var switchDuringRead = false
     private var fakeStatus = 0
 
     @Before
@@ -66,6 +79,108 @@ class StartupWithoutAutoplayTest {
         assertTrue("pause" !in calls)
     }
 
+    @Test
+    fun `idle Bluetooth is paused once and playing USB is untouched`() = runBlocking {
+        val host = host()
+        assertTrue(host.setDefaultSource(BridgeAudioSource.BT, autoplay = false))
+        assertEquals(listOf("pause BT"), calls)
+        musicState = PlayState.MUSIC_STATE_PLAY
+        assertTrue(host.setDefaultSource(BridgeAudioSource.USB, autoplay = false))
+        assertEquals(listOf("pause BT", "request USB"), calls)
+    }
+
+    @Test
+    fun `USB pause is skipped when source changes during state read`() = runBlocking {
+        source = AudioSource.AUDIO_SOURCE_USB
+        switchDuringRead = true
+        assertTrue(host().setDefaultSource(BridgeAudioSource.USB, autoplay = false))
+        assertEquals(AudioSource.AUDIO_SOURCE_BT, source)
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test
+    fun `idle USB receives one pause`() = runBlocking {
+        assertTrue(host().setDefaultSource(BridgeAudioSource.USB, autoplay = false))
+        assertEquals(listOf("request USB", "pause USB"), calls)
+    }
+
+    @Test
+    fun `failed online start leaves even a matching idle session alone`() = runBlocking {
+        checkOnline(PlaybackState.STATE_PAUSED, launched = false, expectPause = false)
+    }
+
+    @Test
+    fun `online pauses only the configured idle session`() = runBlocking {
+        checkOnline(PlaybackState.STATE_PAUSED, launched = true, expectPause = true)
+    }
+
+    @Test
+    fun `online does not interrupt buffering`() = runBlocking {
+        checkOnline(PlaybackState.STATE_BUFFERING, launched = true, expectPause = false)
+    }
+
+    @Test
+    fun `online waits for a late session without sending a generic pause`() = runBlocking {
+        checkOnline(PlaybackState.STATE_PAUSED, launched = true, expectPause = true, late = true)
+    }
+
+    @Test
+    fun `online without a configured package sends no pause`() = runBlocking {
+        source = AudioSource.AUDIO_SOURCE_ONLINE
+        AtlasPreferences(context()).defaultMediaPackage = ""
+        assertTrue(host().setDefaultSource(BridgeAudioSource.ONLINE, autoplay = false))
+        assertTrue(calls.isEmpty())
+    }
+
+    private suspend fun checkOnline(
+        state: Int,
+        launched: Boolean,
+        expectPause: Boolean,
+        late: Boolean = false,
+    ) = coroutineScope {
+        source = AudioSource.AUDIO_SOURCE_ONLINE
+        val pkg = "com.example.player"
+        AtlasPreferences(context()).defaultMediaPackage = pkg
+        val session = MediaSession(context(), "startup")
+        try {
+            val controller = MediaController(context(), session.sessionToken)
+            shadowOf(controller).setPackageName(pkg)
+            shadowOf(controller).setPlaybackState(PlaybackState.Builder().setState(state, 0, 0f).build())
+            val host = host { launched }
+            @Suppress("UNCHECKED_CAST")
+            val active = MediaSessionObserver::class.java.getDeclaredField("activeControllers")
+                .apply { isAccessible = true }.get(observer) as MutableList<MediaController>
+            if (late) {
+                launch {
+                    delay(650)
+                    active += controller
+                }
+            } else {
+                active += controller
+            }
+            assertEquals(launched, host.setDefaultSource(BridgeAudioSource.ONLINE, autoplay = false))
+            assertEquals(expectPause, shadowOf(controller.transportControls).lastPerformedAction == PlaybackState.ACTION_PAUSE)
+            assertTrue(calls.isEmpty())
+        } finally {
+            session.release()
+        }
+    }
+
+    private inner class FakeMusic : IMusicManager.Default() {
+        private val binder = Binder()
+        override fun asBinder(): IBinder = binder
+        override fun getCurrentPlayState(source: Int): Int {
+            if (switchDuringRead) this@StartupWithoutAutoplayTest.source = AudioSource.AUDIO_SOURCE_BT
+            return musicState.ordinal
+        }
+        override fun pause(source: Int) {
+            calls += "pause ${AudioSource.values()[source].name.removePrefix("AUDIO_SOURCE_")}"
+        }
+        override fun sendCommand(source: Int, app: Int, command: String, args: Bundle?, cb: ResultReceiver?) {
+            calls += command
+        }
+    }
+
     private inner class FakeRadio : IRadioManager.Default() {
         private val binder = Binder()
         override fun asBinder(): IBinder = binder
@@ -88,6 +203,8 @@ class StartupWithoutAutoplayTest {
             it.attachInterface(this, "com.geely.lib.oneosapi.mediacenter.IMediaCenter")
         }
         private val radio = FakeRadio()
+        private val music = FakeMusic()
+        override fun getMusicManager(): IMusicManager = music
         override fun asBinder(): IBinder = binder
         override fun getRadioManager(): IRadioManager = radio
         override fun getCurrentAudioSource(): Int = source.ordinal
@@ -106,7 +223,9 @@ class StartupWithoutAutoplayTest {
             .set(OneOSApiManager.getInstance(context()), manager)
     }
 
-    private fun host(): AndroidMediaCommandHost {
+    private lateinit var observer: MediaSessionObserver
+
+    private fun host(launch: ((String) -> Boolean)? = null): AndroidMediaCommandHost {
         val hub = MediaStateHub(
             context = context(),
             repository = MediaStateRepository(),
@@ -115,10 +234,12 @@ class StartupWithoutAutoplayTest {
                 CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
             ),
         )
+        observer = MediaSessionObserver(context(), hub)
         return AndroidMediaCommandHost(
             context = context(),
             apiManager = OneOSApiManager.getInstance(context()),
-            sessionObserver = MediaSessionObserver(context(), hub),
+            sessionObserver = observer,
+            launchPackage = launch,
             preferences = AtlasPreferences(context()),
             radioCatalogRepository = RadioCatalogRepository(context()),
             stateHub = hub,
