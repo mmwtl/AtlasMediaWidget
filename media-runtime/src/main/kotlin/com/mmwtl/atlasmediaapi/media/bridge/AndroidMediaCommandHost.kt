@@ -571,6 +571,19 @@ class AndroidMediaCommandHost(
         }
     }
 
+    internal fun pauseOtherProjection(playing: BridgeAudioSource) {
+        when (playing) {
+            BridgeAudioSource.CARPLAY -> pauseOpenHeadunitSessions()
+            BridgeAudioSource.ANDROID_AUTO -> {
+                // CarPlay is controlled through iAP, not the Android player sessions.
+                if (stateHub?.isCarPlayConfirmed() == true && carPlayBridge?.pause() != true) {
+                    Timber.w("CarPlay pause was not delivered after Android Auto started")
+                }
+            }
+            else -> Unit
+        }
+    }
+
     private fun pauseOpenHeadunitSessions() {
         sessionObserver.getActiveControllers()
             .filter {
@@ -578,7 +591,7 @@ class AndroidMediaCommandHost(
                     PlayerSessionSelector.isPlaying(sessionObserver.playbackStateOf(it)?.state)
             }
             .forEach { controller ->
-                Timber.i("Pausing Open Headunit session %s after switching to ONLINE", controller.packageName)
+                Timber.i("Pausing Open Headunit session %s after source switch", controller.packageName)
                 runCatching { controller.transportControls.pause() }.onFailure(Timber::w)
             }
         if (isOpenHeadunitPackage(currentMediaPackageRef.get())) {
@@ -863,6 +876,15 @@ class AndroidMediaCommandHost(
 
             MediaCenterConstant.AudioSource.AUDIO_SOURCE_CPAA -> {
                 if (stateHub?.isCarPlayConfirmed() != true) return false
+                // Give OHU a bounded window to pause before sending Play to the iPhone.
+                val previous = openHeadunitController()
+                if (previous != null && PlayerSessionSelector.isPlaying(previous.playbackState?.state)) {
+                    pauseOpenHeadunitSessions()
+                    for (waitMs in sourcePollDelaysMs) {
+                        if (!PlayerSessionSelector.isPlaying(previous.playbackState?.state)) break
+                        delay(waitMs)
+                    }
+                }
                 sourceSwitch.playAndConfirm(
                     target = targetSource,
                     sendPlay = { carPlayBridge?.play() == true },

@@ -8,6 +8,18 @@ import org.junit.Test
 
 class MediaBackendCoordinatorTest {
     @Test
+    fun `only confirmed projection playback can pause the other projection`() {
+        val cp = MediaSnapshot(audioSource = "CPAA", ownerPackage = "com.autolink.carplay",
+            playbackState = android.media.session.PlaybackState.STATE_PLAYING)
+        val aa = cp.copy(ownerPackage = "com.andrerinas.headunitrevived")
+        assertEquals(BridgeAudioSource.CARPLAY, cp.playingProjection())
+        assertEquals(BridgeAudioSource.ANDROID_AUTO, aa.playingProjection())
+        assertEquals(null, cp.copy(ownerPackage = "").playingProjection())
+        assertEquals(null, aa.copy(audioSource = "RADIO").playingProjection())
+        assertEquals(null, cp.copy(playbackState = android.media.session.PlaybackState.STATE_PAUSED).playingProjection())
+    }
+
+    @Test
     fun `constants and reconnect delays are defined properly`() {
         assertEquals(30_000L, MediaBackendCoordinator.GRACE_PERIOD_MS)
         assertEquals(listOf(2_000L, 5_000L, 10_000L, 30_000L), MediaBackendCoordinator.RECONNECT_DELAYS_MS)
