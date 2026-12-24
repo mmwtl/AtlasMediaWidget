@@ -34,18 +34,9 @@ final class SourceGlyphView extends View {
             case RADIO -> drawRadio(canvas);
             case USB -> drawUsb(canvas);
             case ONLINE -> drawOnline(canvas);
-            case CPAA, CARPLAY -> drawPhoneProjection(canvas);
-            case ANDROID_AUTO -> {
-                float w = getWidth(), h = getHeight();
-                paint.setStyle(Paint.Style.FILL);
-                path.reset();
-                path.moveTo(w * .5f, h * .08f);
-                path.lineTo(w * .91f, h * .89f);
-                path.lineTo(w * .5f, h * .68f);
-                path.lineTo(w * .09f, h * .89f);
-                path.close();
-                canvas.drawPath(path, paint);
-            }
+            case CPAA -> drawPhoneProjection(canvas);
+            case CARPLAY -> drawCarPlay(canvas);
+            case ANDROID_AUTO -> drawAndroidAuto(canvas);
             default -> drawNote(canvas);
         }
     }
@@ -118,6 +109,46 @@ final class SourceGlyphView extends View {
         canvas.drawLine(w * 0.18f, cy, w * 0.82f, cy, paint);
         canvas.drawArc(w * 0.2f, h * 0.32f, w * 0.8f, h * 0.76f, 200f, 140f, false, paint);
         canvas.drawArc(w * 0.2f, h * 0.32f, w * 0.8f, h * 0.76f, 20f, 140f, false, paint);
+    }
+
+    // Monochrome paths from AtlasLauncher CarShortcutIcons.
+    private void drawCarPlay(Canvas canvas) {
+        float u = Math.min(getWidth(), getHeight()) / 24f;
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(1.4f, 1.85f * u));
+        canvas.drawArc(3 * u, 3 * u, 21 * u, 21 * u, 35, 290, false, paint);
+        paint.setStyle(Paint.Style.FILL);
+        path.reset();
+        path.moveTo(9 * u, 6.5f * u);
+        path.lineTo(17.5f * u, 12 * u);
+        path.lineTo(9 * u, 17.5f * u);
+        path.close();
+        canvas.drawPath(path, paint);
+    }
+
+    private void drawAndroidAuto(Canvas canvas) {
+        float u = Math.min(getWidth(), getHeight()) / 24f;
+        paint.setStyle(Paint.Style.FILL);
+        path.reset();
+        path.moveTo(10.85f * u, 2.75f * u);
+        path.quadTo(12f * u, 0.8f * u, 13.15f * u, 2.75f * u);
+        path.lineTo(21.65f * u, 17.55f * u);
+        path.quadTo(22.6f * u, 19.3f * u, 20.65f * u, 19.3f * u);
+        path.lineTo(18.9f * u, 19.3f * u);
+        path.lineTo(12f * u, 7.2f * u);
+        path.lineTo(5.1f * u, 19.3f * u);
+        path.lineTo(3.35f * u, 19.3f * u);
+        path.quadTo(1.4f * u, 19.3f * u, 2.35f * u, 17.55f * u);
+        path.close();
+
+        path.moveTo(12f * u, 9.4f * u);
+        path.lineTo(19.05f * u, 21.75f * u);
+        path.lineTo(18.65f * u, 22.15f * u);
+        path.lineTo(12f * u, 19.55f * u);
+        path.lineTo(5.35f * u, 22.15f * u);
+        path.lineTo(4.95f * u, 21.75f * u);
+        path.close();
+        canvas.drawPath(path, paint);
     }
 
     private void drawPhoneProjection(Canvas canvas) {
